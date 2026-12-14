@@ -14,8 +14,9 @@ type ChangeFeed interface {
 }
 
 const (
-	// heartbeat keeps proxies from dropping a quiet stream, and finds out
-	// that a client has gone without saying so.
+	// heartbeat tells either side that the other is still there: the server's
+	// write fails once a client has gone without saying so, and the page opens
+	// a new stream when it hears nothing for a minute.
 	heartbeat = 25 * time.Second
 	// streamWriteTimeout bounds each write; the stream as a whole has no limit.
 	streamWriteTimeout = 10 * time.Second
@@ -25,6 +26,12 @@ const (
 // /api/services again. It carries no data, so a stream that outlives its
 // session gives nothing away: the request that follows is refused.
 func (a *api) streamEvents(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	// no-transform: a proxy that compresses the stream would hold events back.
+	w.Header().Set("Cache-Control", "no-store, no-transform")
+	if r.Method == http.MethodHead {
+		return // no write of a HEAD answer ever fails, so the loop below would not end
+	}
 	changes, cancel, ok := a.changes.Subscribe()
 	if !ok {
 		// The page goes on polling and tries again later.
@@ -44,16 +51,13 @@ func (a *api) streamEvents(w http.ResponseWriter, r *http.Request) {
 		return rc.Flush() == nil
 	}
 
-	w.Header().Set("Content-Type", "text/event-stream")
-	// no-transform: a proxy that compresses the stream would hold events back.
-	w.Header().Set("Cache-Control", "no-store, no-transform")
 	if !send("retry: 3000\n\n") {
 		return
 	}
 	beat := time.NewTicker(heartbeat)
 	defer beat.Stop()
 	for {
-		msg := ":\n\n" // a comment, which the browser skips
+		event := "ping"
 		select {
 		case <-r.Context().Done():
 			return
@@ -61,10 +65,11 @@ func (a *api) streamEvents(w http.ResponseWriter, r *http.Request) {
 			if !open {
 				return // shutting down; the browser reconnects by itself
 			}
-			msg = "event: services\ndata: {}\n\n" // without data it isn't dispatched
+			event = "services"
 		case <-beat.C:
 		}
-		if !send(msg) {
+		// The browser doesn't dispatch an event without data.
+		if !send("event: " + event + "\ndata: {}\n\n") {
 			return
 		}
 	}

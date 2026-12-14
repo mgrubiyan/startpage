@@ -116,7 +116,8 @@ gives nothing away.
 - `live.Hub` fans the signal out. Each subscriber has a channel with room for one signal, and
   unread ones merge, so a slow page never holds up the monitor.
 - The server's `WriteTimeout` covers a whole response. The stream sets a deadline per write
-  instead (`http.ResponseController`), and a heartbeat every 25 s finds clients that are gone.
+  instead (`http.ResponseController`). A ping every 25 s finds clients that are gone, and a page
+  that hears nothing for a minute opens a new stream: a dead connection can look open for long.
 - `Shutdown` waits for open requests, and a stream never ends by itself: the hub is closed first
   (`RegisterOnShutdown`), and browsers reconnect to the new process.
 - `Cache-Control: no-transform` keeps a proxy from compressing the stream and holding events back.

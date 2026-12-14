@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Route } from '@playwright/test';
 import { baseURL } from '../env';
 
 test('a checked task stays where it is until the list is next loaded', async ({ page }) => {
@@ -374,4 +374,48 @@ test('without a stream the services are polled, and the stream is tried again', 
   const again = Promise.all([page.waitForResponse('**/api/events'), page.waitForResponse('**/api/services')]);
   await page.clock.fastForward(31_000);
   await again;
+});
+
+test('a stream that has gone silent is replaced', async ({ page }) => {
+  await page.clock.install();
+  let opened = page.waitForResponse('**/api/events');
+  await page.goto('/');
+  await opened;
+  await expect(page.locator('#services-summary, #services .empty').locator('visible=true')).toHaveCount(1);
+
+  // The page's clock runs ahead of the server's pings, as it would over a dead connection.
+  opened = page.waitForResponse('**/api/events');
+  await page.clock.fastForward(91_000);
+  expect((await opened).status()).toBe(200);
+});
+
+test('a list that failed to load is asked for again, stream or not', async ({ page }) => {
+  await page.clock.install();
+  await page.route('**/api/services', (route) => route.fulfill({ status: 500, json: { error: 'сбой' } }));
+  const streamed = page.waitForResponse('**/api/events');
+  await page.goto('/');
+  await streamed;
+  await expect(page.locator('#services')).toContainText('Статусы не загрузились: сбой');
+  await page.waitForTimeout(300); // the request made on opening the stream fails as well
+  await page.unroute('**/api/services');
+  await page.clock.fastForward(31_000);
+  await expect(page.locator('#services')).not.toContainText('не загрузились');
+});
+
+test('an older list of services does not replace a newer one', async ({ page }) => {
+  const answers: Route[] = [];
+  await page.route('**/api/events', (route) => route.fulfill({ status: 503 }));
+  await page.route('**/api/services', (route) => { answers.push(route); });
+  await page.addInitScript(() => localStorage.setItem('startpage.servicesOpen', '1'));
+  await page.goto('/');
+  await expect.poll(() => answers.length).toBe(1);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); // asks again
+  await expect.poll(() => answers.length).toBe(2);
+
+  const list = (name: string) => ({ json: [{ id: 1, name, url: 'https://a.example', lastCheck: null, history: [] }] });
+  await answers[1].fulfill(list('Новый'));
+  await expect(page.locator('#services li')).toContainText('Новый');
+  await answers[0].fulfill(list('Старый'));
+  await page.waitForTimeout(300);
+  await expect(page.locator('#services li')).toContainText('Новый');
 });

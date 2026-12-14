@@ -204,9 +204,9 @@ type api struct {
 	secureCookie bool
 	trustProxy   bool
 	now          func() time.Time
-	// onServicesChanged lets the monitor check a new service right away instead of waiting a tick.
-	onServicesChanged func()
-	changes           ChangeFeed
+	// onServiceAdded lets the monitor check a new service right away instead of waiting a tick.
+	onServiceAdded func()
+	changes        ChangeFeed
 
 	demo           bool
 	suggestLimiter RateLimiter // nil means unlimited
@@ -424,8 +424,8 @@ func (a *api) createService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.changes.Publish()
-	if a.onServicesChanged != nil {
-		a.onServicesChanged()
+	if a.onServiceAdded != nil {
+		a.onServiceAdded()
 	}
 	writeJSON(w, http.StatusCreated, serviceDTO{ID: svc.ID, Name: svc.Name, URL: svc.URL})
 }

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,7 +11,6 @@ import (
 	"time"
 
 	"github.com/mgrubiyan/startpage/internal/live"
-	"github.com/mgrubiyan/startpage/internal/store"
 )
 
 // streamServer runs the API behind a real server, whose timeouts and shutdown
@@ -18,7 +18,6 @@ import (
 func streamServer(t *testing.T, hub *live.Hub) *httptest.Server {
 	t.Helper()
 	env := newTestEnv(t, func(d *Deps) { d.Changes = hub })
-	env.store.statuses = []store.ServiceStatus{{Service: store.Service{ID: 7, Name: "old", URL: "https://old.example"}}}
 	srv := httptest.NewUnstartedServer(env.handler)
 	srv.Config.ReadTimeout = 100 * time.Millisecond // net/http lifts this one by itself
 	srv.Config.WriteTimeout = 100 * time.Millisecond
@@ -78,29 +77,57 @@ func TestEventsOutliveServerTimeouts(t *testing.T) {
 	}
 }
 
-func TestEventsFollowServiceEdits(t *testing.T) {
-	srv := streamServer(t, live.NewHub(1))
-	lines := bufio.NewScanner(openStream(t, srv).Body)
-	for _, edit := range []struct{ method, path, body string }{
-		{http.MethodPost, "/api/services", `{"name":"bot","url":"https://bot.example/health"}`},
-		{http.MethodDelete, "/api/services/7", ""},
+func TestServiceEditsAreAnnounced(t *testing.T) {
+	hub := live.NewHub(1)
+	env := newTestEnv(t, func(d *Deps) { d.Changes = hub })
+	changes, cancel, _ := hub.Subscribe()
+	defer cancel()
+	for _, edit := range []struct {
+		method, path, body string
+		status             int
+		announced          bool
+	}{
+		{"POST", "/api/services", `{"name":"bot","url":"https://bot.example/health"}`, http.StatusCreated, true},
+		{"DELETE", "/api/services/ID", "", http.StatusNoContent, true},
+		{"DELETE", "/api/services/ID", "", http.StatusNotFound, false}, // gone already
 	} {
-		req, err := http.NewRequestWithContext(t.Context(), edit.method, srv.URL+edit.path, strings.NewReader(edit.body))
+		if strings.HasSuffix(edit.path, "ID") {
+			edit.path = fmt.Sprintf("/api/services/%d", env.store.nextID)
+		}
+		if rec := env.do(t, edit.method, edit.path, edit.body); rec.Code != edit.status {
+			t.Fatalf("%s %s = %d %s, want %d", edit.method, edit.path, rec.Code, rec.Body, edit.status)
+		}
+		announced := false
+		select {
+		case <-changes:
+			announced = true
+		default:
+		}
+		if announced != edit.announced {
+			t.Errorf("%s answered %d: announced = %v, want %v", edit.method, edit.status, announced, edit.announced)
+		}
+	}
+}
+
+// The mux sends HEAD to the GET handler.
+func TestEventsHeadDoesNotHang(t *testing.T) {
+	srv := streamServer(t, live.NewHub(1))
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	// The second request reuses the connection, so it waits for the first handler to return.
+	for range 2 {
+		req, err := http.NewRequestWithContext(ctx, http.MethodHead, srv.URL+"/api/events", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		req.Header.Set("Content-Type", "application/json")
 		req.AddCookie(&http.Cookie{Name: sessionCookie, Value: testToken})
 		resp, err := srv.Client().Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
 		_ = resp.Body.Close()
-		if resp.StatusCode/100 != 2 {
-			t.Fatalf("%s %s = %d", edit.method, edit.path, resp.StatusCode)
-		}
-		if got := nextEvent(t, lines); got != "services" {
-			t.Fatalf("after %s: event %q, want services", edit.method, got)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("HEAD = %d, want 200", resp.StatusCode)
 		}
 	}
 }

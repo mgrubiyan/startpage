@@ -38,8 +38,8 @@ type Deps struct {
 	Ping func(ctx context.Context) error
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
-	// OnServicesChanged is called after a service is added; may be nil.
-	OnServicesChanged func()
+	// OnServiceAdded is called after a service is added; may be nil.
+	OnServiceAdded func()
 	// Changes feeds GET /api/events and hears of services added and removed here.
 	Changes ChangeFeed
 	// Demo serves a public read-only showcase: reads need no session, writes
@@ -99,25 +99,25 @@ func New(d Deps) http.Handler {
 		d.Now = time.Now
 	}
 	a := &api{
-		store:             d.Store,
-		weather:           d.Weather,
-		rates:             d.Rates,
-		suggest:           d.Suggest,
-		art:               d.Art,
-		crypto:            d.Crypto,
-		stocks:            d.Stocks,
-		catalog:           d.Catalog,
-		calendars:         d.Calendar,
-		auth:              d.Auth,
-		limiter:           d.LoginLimiter,
-		secureCookie:      d.SecureCookie,
-		trustProxy:        d.TrustProxy,
-		logger:            d.Logger,
-		now:               d.Now,
-		onServicesChanged: d.OnServicesChanged,
-		changes:           d.Changes,
-		demo:              d.Demo,
-		suggestLimiter:    d.SuggestLimiter,
+		store:          d.Store,
+		weather:        d.Weather,
+		rates:          d.Rates,
+		suggest:        d.Suggest,
+		art:            d.Art,
+		crypto:         d.Crypto,
+		stocks:         d.Stocks,
+		catalog:        d.Catalog,
+		calendars:      d.Calendar,
+		auth:           d.Auth,
+		limiter:        d.LoginLimiter,
+		secureCookie:   d.SecureCookie,
+		trustProxy:     d.TrustProxy,
+		logger:         d.Logger,
+		now:            d.Now,
+		onServiceAdded: d.OnServiceAdded,
+		changes:        d.Changes,
+		demo:           d.Demo,
+		suggestLimiter: d.SuggestLimiter,
 	}
 
 	apiMux := http.NewServeMux()

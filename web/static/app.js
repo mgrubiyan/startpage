@@ -1209,11 +1209,15 @@ function renderServices(items) {
   });
 }
 
+let servicesAsked = 0; // requests for the list so far; only the last one's answer counts
+
 async function loadServices() {
+  const asked = ++servicesAsked;
   try {
-    show('services', await api('/api/services'), renderServices);
+    const items = await api('/api/services');
+    if (asked === servicesAsked) show('services', items, renderServices);
   } catch (e) {
-    if (ignorable(e)) return;
+    if (ignorable(e) || asked !== servicesAsked) return;
     undrawn('services'); // the message replaced the list: draw it again next time
     servicesShown = 0;
     foldServices();
@@ -1224,35 +1228,35 @@ async function loadServices() {
 // The server says when the monitor has finished a round or the list has changed.
 // Only a tab in view listens: over HTTP/1.1 a browser opens six connections to a
 // server at most, and a few forgotten start pages would use them all up.
+const STREAM_SILENCE_MS = 60 * 1000; // the server sends a ping every 25 s
 let stream = null;
-let missed = false; // the stream broke off, and something may have happened since
+let streamHeard = 0;
 
-const streaming = () => stream?.readyState === EventSource.OPEN;
+// A connection can die without a word, say while the laptop sleeps, and still
+// count as open. The pings tell.
+const streaming = () => stream?.readyState === EventSource.OPEN && Date.now() - streamHeard < STREAM_SILENCE_MS;
 
 function openStream() {
   if (stream || document.hidden) return;
   stream = new EventSource('/api/events');
-  stream.addEventListener('services', loadServices);
-  stream.addEventListener('open', () => {
-    if (missed) loadServices();
-    missed = false;
-  });
-  stream.addEventListener('error', () => {
-    missed = true;
-    // The browser reconnects by itself unless it was refused: then the poll tries again.
-    if (stream?.readyState === EventSource.CLOSED) closeStream();
-  });
+  const heard = () => { streamHeard = Date.now(); };
+  stream.addEventListener('ping', heard);
+  // On opening too: what happened before it was not announced here.
+  ['open', 'services'].forEach((name) => stream.addEventListener(name, () => { heard(); loadServices(); }));
 }
 
 function closeStream() {
   stream?.close();
   stream = null;
-  missed = false; // whoever opens the next one asks for the list as well
 }
 
+// Stands in for the stream while there is none, and opens a new one unless the
+// browser is reconnecting by itself. A list that failed to load is asked for again.
 function pollServices() {
-  if (document.hidden || streaming()) return;
+  if (document.hidden || (streaming() && drawn.services)) return;
   loadServices();
+  if (streaming() || stream?.readyState === EventSource.CONNECTING) return;
+  closeStream();
   openStream();
 }
 
@@ -1871,7 +1875,7 @@ async function boot() {
   // Prices move by the minute, but a tab in the background needn't keep asking.
   every(() => { if (document.visibilityState === 'visible') loadMarkets(); }, 60 * 1000);
   openStream();
-  every(pollServices, 30 * 1000); // only while there is no stream
+  every(pollServices, 30 * 1000);
   // The server keeps each feed 10 minutes; this also turns the page over at midnight.
   every(() => { if (document.visibilityState === 'visible') loadCalendar(); }, 5 * 60 * 1000);
 }
