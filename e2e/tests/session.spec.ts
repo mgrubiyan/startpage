@@ -1,4 +1,4 @@
-import { expect, test, type Route } from '@playwright/test';
+import { expect, test, type Page, type Route } from '@playwright/test';
 import { password } from '../env';
 
 // These log in and out themselves, so they start without the shared session.
@@ -179,3 +179,73 @@ for (const first of ['the refusal', 'the login'] as const) {
     await expect(page.locator('#login')).toBeHidden();
   });
 }
+
+const logIn = async (page: Page) => {
+  expect((await page.request.post('/api/login', { data: { password } })).ok()).toBe(true);
+};
+
+// Adds a task, opens the page and deletes the task there: the delete now waits behind its toast.
+async function deleteTask(page: Page, title: string) {
+  await logIn(page);
+  expect((await page.request.post('/api/tasks', { data: { title } })).ok()).toBe(true);
+  await page.goto('/');
+  await page.locator('#tasks li', { hasText: title }).hover();
+  await page.getByRole('button', { name: `Удалить задачу: ${title}` }).click();
+  await expect(page.locator('#toast')).toContainText(title);
+  await expect(page.locator('#toast')).toHaveAttribute('data-open', '');
+}
+
+test('a delete still waiting when the user logs out is carried out', async ({ page }) => {
+  const title = `Отложенная ${Date.now()}`;
+  await deleteTask(page, title);
+  await page.getByRole('button', { name: 'Настройки' }).click();
+  await page.getByRole('button', { name: 'Выйти' }).click();
+  await expect(page.locator('#login')).toBeVisible();
+  await expect(page.locator('#toast')).not.toHaveAttribute('data-open');
+
+  await logIn(page);
+  const tasks: { title: string }[] = await (await page.request.get('/api/tasks')).json();
+  expect(tasks.map((t) => t.title)).not.toContain(title);
+});
+
+test('a delete still waiting when the session runs out is called off', async ({ page }) => {
+  const title = `Возвращённая ${Date.now()}`;
+  await deleteTask(page, title);
+  await page.request.post('/api/logout', { data: {} });
+  const deletes: string[] = [];
+  page.on('request', (r) => { if (r.method() === 'DELETE') deletes.push(r.url()); });
+  await page.locator('#note').dispatchEvent('input'); // its save is the first to be refused
+  await expect(page.locator('#login')).toBeVisible();
+  await expect(page.locator('#toast')).not.toHaveAttribute('data-open');
+
+  await page.locator('#login-password').fill(password);
+  await page.getByRole('button', { name: 'Войти' }).click();
+  const task = page.locator('#tasks li', { hasText: title });
+  await expect(task).toBeVisible();
+  await page.waitForTimeout(5500); // the undo time, with nothing to come of it
+  expect(deletes).toEqual([]);
+  await expect(task).toBeVisible();
+
+  for (const t of await (await page.request.get('/api/tasks')).json()) {
+    if (t.title === title) await page.request.delete(`/api/tasks/${t.id}`);
+  }
+});
+
+test('logging out closes the page in the other tabs too', async ({ page, context }) => {
+  await logIn(page);
+  const other = await context.newPage();
+  const tasks = Promise.withResolvers<Route>();
+  await other.route('**/api/tasks', (route) => tasks.resolve(route));
+  await other.goto('/');
+  const held = await tasks.promise;
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Настройки' }).click();
+  await page.getByRole('button', { name: 'Выйти' }).click();
+
+  await expect(page.locator('#login')).toBeVisible();
+  await expect(other.locator('#login')).toBeVisible();
+  // What that tab had asked for isn't kept either.
+  await held.fulfill(late.tasks);
+  await other.waitForTimeout(300);
+  expect(await other.evaluate(() => Object.keys(localStorage))).toEqual([]);
+});

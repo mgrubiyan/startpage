@@ -38,7 +38,8 @@ Server layout and setup: `deploy/README.md`.
 - Markets (crypto and MOEX) stay off in demo mode: MOEX's terms don't allow showing its data
   publicly without a contract.
 - Schema changes are a new numbered file in `migrations/`; never edit one that has shipped.
-- Private data that `app.js` keeps in `localStorage` must be wiped by `showLogin()`.
+- Private data that `app.js` keeps in `localStorage` must be wiped by `showLogin()`. Removing
+  the kept settings there is also what tells the other tabs to close.
 - Scope CSS colour classes to their widget; bare names like `.up` and `.down` collide.
 - A new endpoint, setting or feature is also described in README.md.
 

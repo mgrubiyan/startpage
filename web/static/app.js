@@ -131,13 +131,23 @@ function closeToast() {
   undoHolds.clear();
 }
 
+// Returns the commit's promise, for whoever has to wait until it is through.
 function settleUndo(keepalive = false) {
   const u = undoing;
-  if (!u) return;
+  if (!u) return undefined;
   undoing = null;
   clearTimeout(u.timer);
   closeToast();
-  u.commit(keepalive);
+  return u.commit(keepalive);
+}
+
+// Without a session nothing can be deleted any more. The items are back on
+// their lists after the next login.
+function dropUndo() {
+  if (undoing) clearTimeout(undoing.timer);
+  undoing = null;
+  closeToast();
+  Object.values(removing).forEach((ids) => ids.clear());
 }
 
 function offerUndo(text, commit, undo) {
@@ -249,6 +259,7 @@ const stopTimers = () => { timers.forEach(clearInterval); timers = []; };
 function showLogin() {
   session++;
   stopTimers();
+  dropUndo();
   clearArt(); // the painting comes from a private route; the login screen stays plain
   forgetAll(); // nor does the next person at this browser get the last page
   $('app').hidden = true;
@@ -284,6 +295,7 @@ $('login-form').addEventListener('submit', async (e) => {
 $('logout').addEventListener('click', async () => {
   const status = $('set-status');
   status.textContent = '';
+  await settleUndo(); // a delete still behind its toast needs the session
   try {
     await api('/api/logout', { method: 'POST', body: {} });
   } catch (e) {
@@ -297,6 +309,15 @@ $('logout').addEventListener('click', async () => {
     }
   }
   showLogin();
+});
+
+// The other tabs share the cookie and the kept copy. showLogin() removes the
+// copy, which they hear about, and they close too instead of writing it anew.
+// If it is there again, someone has logged in since: a tab that slept through
+// both must not wipe the new session's copy.
+addEventListener('storage', (e) => {
+  if (e.key !== LAST + 'settings' || e.newValue !== null) return;
+  if (!$('app').hidden && !recall('settings')) showLogin();
 });
 
 // ---------- clock ----------
