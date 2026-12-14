@@ -64,7 +64,8 @@ const undrawn = (name) => { delete drawn[name]; };
 // ---------- API ----------
 class AuthError extends Error {}
 
-async function api(path, { method = 'GET', body, signal, keepalive = false } = {}) {
+// request only talks to the server; everything but the login goes through api().
+async function request(path, { method = 'GET', body, signal, keepalive = false } = {}) {
   // keepalive lets a save started as the tab goes away outlive the page.
   const init = { method, signal, keepalive, credentials: 'same-origin', headers: {} };
   if (body !== undefined) {
@@ -72,10 +73,6 @@ async function api(path, { method = 'GET', body, signal, keepalive = false } = {
     init.body = JSON.stringify(body);
   }
   const res = await fetch(path, init);
-  if (res.status === 401 && path !== '/api/login') {
-    showLogin();
-    throw new AuthError('unauthorized');
-  }
   if (!res.ok) {
     let msg = `HTTP ${res.status}`;
     try {
@@ -87,6 +84,28 @@ async function api(path, { method = 'GET', body, signal, keepalive = false } = {
     throw err;
   }
   return res.status === 204 ? null : res.json();
+}
+
+// Goes up at every logout and login this page sees. What was asked in one
+// session may be answered, or fail, in the next, and then belongs to nobody:
+// api() turns it into an AuthError. Otherwise private data would be drawn and
+// kept after a logout, and a late 401 would throw out whoever has just logged in.
+let session = 0;
+
+async function api(path, options) {
+  const asked = session;
+  let data;
+  try {
+    data = await request(path, options);
+  } catch (e) {
+    if (session === asked) {
+      if (e.status !== 401) throw e;
+      showLogin();
+    }
+    throw new AuthError('unauthorized');
+  }
+  if (session !== asked) throw new AuthError('the session has changed');
+  return data;
 }
 
 const ignorable = (e) => e instanceof AuthError || e.name === 'AbortError';
@@ -228,6 +247,7 @@ const stopTimers = () => { timers.forEach(clearInterval); timers = []; };
 
 // ---------- login ----------
 function showLogin() {
+  session++;
   stopTimers();
   clearArt(); // the painting comes from a private route; the login screen stays plain
   forgetAll(); // nor does the next person at this browser get the last page
@@ -250,7 +270,8 @@ $('login-form').addEventListener('submit', async (e) => {
   const err = $('login-error');
   err.textContent = '';
   try {
-    await api('/api/login', { method: 'POST', body: { password: $('login-password').value } });
+    await request('/api/login', { method: 'POST', body: { password: $('login-password').value } });
+    session++;
     $('login-form').reset();
     boot();
   } catch (ex) {
@@ -261,7 +282,20 @@ $('login-form').addEventListener('submit', async (e) => {
 });
 
 $('logout').addEventListener('click', async () => {
-  try { await api('/api/logout', { method: 'POST', body: {} }); } catch { /* cookie is cleared either way */ }
+  const status = $('set-status');
+  status.textContent = '';
+  try {
+    await api('/api/logout', { method: 'POST', body: {} });
+  } catch (e) {
+    if (ignorable(e)) return;
+    // Only the server can clear the cookie, and it does so even in its own 500.
+    // Without its answer (none at all, or a proxy's 502) the login screen would
+    // be a lie: the next reload would open the page without a password.
+    if (e.status !== 500) {
+      status.textContent = 'Выйти не удалось, попробуй ещё раз: ' + e.message;
+      return;
+    }
+  }
   showLogin();
 });
 
@@ -1693,6 +1727,7 @@ function restoreArt() {
 }
 
 async function loadArt() {
+  const asked = session;
   try {
     const art = await api('/api/art');
     if ($('art-img').getAttribute('src') === art.image) return;
@@ -1700,6 +1735,7 @@ async function loadArt() {
     const next = new Image();
     next.src = art.image;
     await next.decode();
+    if (session !== asked) return;
     // Fade in only the very first painting; replacing one is a plain swap.
     showArt(art, { instant: document.body.classList.contains('has-art') });
     const { image, title, artist, date, url } = art;
