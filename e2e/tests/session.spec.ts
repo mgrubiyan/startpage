@@ -73,3 +73,109 @@ test('logging out forgets the kept page', async ({ page }) => {
   await expect(page.locator('#login')).toBeVisible();
   await expect(page.locator('#app')).toBeHidden();
 });
+
+// What was asked before logging out may be answered after it. That answer
+// belongs to nobody: it mustn't be kept, nor bring the page back.
+const late = {
+  settings: { json: { searchEngine: 'g', city: 'Москва', crypto: [], shares: [], calendars: 0 } },
+  tasks: { json: [{ id: 1, title: 'Личное', done: false }] },
+  art: { json: { title: 'Картина', artist: '', date: '', url: '', image: '/api/art/image?v=late' } },
+  'art/image?v=late': {
+    contentType: 'image/gif',
+    body: Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64'),
+  },
+};
+
+for (const held of Object.keys(late) as (keyof typeof late)[]) {
+  test(`an answer that arrives after logging out is dropped: ${held}`, async ({ page }) => {
+    const { promise: loggedOut, resolve: release } = Promise.withResolvers<void>();
+    // Fulfilled rather than continued: by then the server would answer 401, not
+    // the 200 that was already on its way.
+    for (const [name, answer] of Object.entries(late)) {
+      await page.route(`**/api/${name}`, async (route) => {
+        if (name === held) await loggedOut;
+        await route.fulfill(answer);
+      });
+    }
+
+    expect((await page.request.post('/api/login', { data: { password } })).ok()).toBe(true);
+    const asked = page.waitForRequest((r) => r.url().endsWith(`/api/${held}`));
+    await page.goto('/');
+    await asked;
+    // Not a real click: with the settings held back the button isn't shown yet.
+    await page.locator('#logout').dispatchEvent('click');
+    await expect(page.locator('#login')).toBeVisible();
+
+    // A page that came back would ask for its widgets, and only their 401s would close it.
+    const askedAfter: string[] = [];
+    page.on('request', (r) => { if (r.url().includes('/api/')) askedAfter.push(r.url()); });
+    const answered = page.waitForResponse((r) => r.url().endsWith(`/api/${held}`));
+    release();
+    await (await answered).finished();
+    // Nothing marks the moment the page has dropped it: give it time to slip up.
+    await page.waitForTimeout(300);
+
+    expect(askedAfter).toEqual([]);
+    expect(await page.evaluate(() => Object.keys(localStorage))).toEqual([]);
+    await expect(page.locator('#app')).toBeHidden();
+    await expect(page.locator('body')).not.toHaveClass(/has-art/);
+  });
+}
+
+// Without its settings the page opens with defaults, but not once logged out.
+test('a request that fails after logging out does not bring the page back', async ({ page }) => {
+  const settings = Promise.withResolvers<Route>();
+  await page.route('**/api/settings', (route) => settings.resolve(route));
+
+  expect((await page.request.post('/api/login', { data: { password } })).ok()).toBe(true);
+  await page.goto('/');
+  const held = await settings.promise;
+  await page.locator('#logout').dispatchEvent('click');
+  await expect(page.locator('#login')).toBeVisible();
+
+  // As above: a page that came back is soon closed by its widgets' 401s.
+  const askedAfter: string[] = [];
+  page.on('request', (r) => { if (r.url().includes('/api/')) askedAfter.push(r.url()); });
+  const failed = page.waitForEvent('requestfailed', (r) => r.url().endsWith('/api/settings'));
+  await held.abort();
+  await failed;
+  await page.waitForTimeout(300);
+
+  expect(askedAfter).toEqual([]);
+  await expect(page.locator('#app')).toBeHidden();
+  await expect(page.locator('#login')).toBeVisible();
+});
+
+// A draft typed just before logging out is saved after it, and refused. That
+// refusal is about the old session: it mustn't undo the login that follows,
+// whichever of the two answers comes first.
+for (const first of ['the refusal', 'the login'] as const) {
+  test(`a late 401 does not undo a login: ${first} comes first`, async ({ page }) => {
+    const draft = Promise.withResolvers<Route>();
+    const login = Promise.withResolvers<Route>();
+    await page.route('**/api/login', (route) => login.resolve(route));
+    await page.route('**/api/note', (route) => (
+      route.request().method() === 'PUT' ? draft.resolve(route) : route.continue()
+    ));
+
+    await page.goto('/');
+    await expect(page.locator('#login')).toBeVisible();
+    await page.locator('#note').dispatchEvent('input');
+    const refused = await draft.promise;
+    await page.locator('#login-password').fill(password);
+    await page.getByRole('button', { name: 'Войти' }).click();
+    const allowed = await login.promise;
+
+    const refuse = async () => {
+      await refused.fulfill({ status: 401, json: { error: 'unauthorized' } });
+      await page.waitForTimeout(300); // as above
+    };
+    if (first === 'the refusal') await refuse();
+    await allowed.continue();
+    await expect(page.locator('#app')).toBeVisible();
+    if (first === 'the login') await refuse();
+
+    await expect(page.locator('#app')).toBeVisible();
+    await expect(page.locator('#login')).toBeHidden();
+  });
+}
