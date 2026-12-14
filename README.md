@@ -39,7 +39,7 @@ are visible to Google.
   events; days are cut in the browser's time zone.
 - **Painting of the day**: a public-domain (CC0) work from the Cleveland Museum of Art as the
   background, under a dark glass theme, with a caption linking to the museum's page.
-- **Bookmarks and settings**: stored in Postgres. Bookmarks open in a new tab;
+- **Bookmarks and settings**: stored in Postgres. Bookmarks open in a new tab, as searches do;
   in «Изменить» they are dragged into order (or moved with Alt+←/→).
 - **Tasks and notes**: a to-do list and a scratchpad that saves itself as you type.
 - **Service monitor**: background prober with latency, last error and 24h uptime per service,

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 test('a checked task stays where it is until the list is next loaded', async ({ page }) => {
   // It asserts the whole list: start from an empty one, whatever ran before.
@@ -198,6 +198,50 @@ test('the engine name lists the search prefixes', async ({ page }) => {
   await expect(q).toBeFocused();
   await expect(page.locator('#engine-hint')).toHaveText('Яндекс');
   await expect(page.locator('#prefixes')).toBeHidden();
+});
+
+test('a search opens in a new tab and leaves this one ready for the next', async ({ page, context }) => {
+  await context.route('https://yandex.ru/**', (route) => route.fulfill({ contentType: 'text/html', body: 'found' }));
+  // The second answer is held back until its search has been sent.
+  const late = Promise.withResolvers<void>();
+  await page.route('**/api/suggest?*', async (route) => {
+    const text = new URL(route.request().url()).searchParams.get('q');
+    if (text === 'курс') await late.promise;
+    // The page may have given up on the held one by now.
+    await route.fulfill({ json: { query: text, suggestions: [`${text} завтра`] } }).catch(() => {});
+  });
+  await page.goto('/');
+  const start = page.url();
+  const q = page.locator('#q');
+  const searched = (tab: Page) => new URL(tab.url()).searchParams.get('text');
+
+  // A suggestion picked with the mouse.
+  await q.fill('y погода');
+  let opened = context.waitForEvent('page');
+  await page.getByRole('option', { name: 'погода завтра' }).click();
+  let tab = await opened;
+  await tab.waitForURL('https://yandex.ru/**');
+  expect(searched(tab)).toBe('погода завтра');
+  expect(await tab.evaluate(() => window.opener)).toBeNull();
+  await tab.close();
+  expect(page.url()).toBe(start);
+  // Selected, so that typing starts the next search.
+  await expect(q).toBeFocused();
+  expect(await page.evaluate(() => getSelection()?.toString())).toBe('y погода завтра');
+
+  // Enter, while the suggestions are still on their way.
+  const asked = page.waitForRequest((r) => new URL(r.url()).searchParams.get('q') === 'курс');
+  await q.fill('y курс');
+  await asked;
+  opened = context.waitForEvent('page');
+  await q.press('Enter');
+  tab = await opened;
+  await tab.waitForURL('https://yandex.ru/**');
+  expect(searched(tab)).toBe('курс');
+  late.resolve();
+  await page.waitForTimeout(300); // nothing marks an answer that was dropped
+  await expect(page.locator('#suggestions')).toBeHidden();
+  expect(page.url()).toBe(start);
 });
 
 test('bookmarks are put in order by dragging, or with Alt+arrows', async ({ page }) => {

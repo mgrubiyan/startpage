@@ -1440,10 +1440,17 @@ async function fetchSuggestions() {
   }
 }
 
+// Opens in a new tab, as the bookmarks do. This page stays, so suggestions still
+// on their way are called off, and the query is selected: typing replaces it.
 function go() {
   const r = resolveQuery(q.value);
+  clearTimeout(suggestTimer);
+  if (suggestCtrl) suggestCtrl.abort();
   hideSuggestions();
-  if (r) location.href = r.url;
+  if (!r) return;
+  updateHint();
+  q.select();
+  window.open(r.url, '_blank', 'noopener,noreferrer');
 }
 
 q.addEventListener('input', () => {
