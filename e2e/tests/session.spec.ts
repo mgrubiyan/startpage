@@ -287,12 +287,16 @@ test('logging out closes the page in the other tabs too', async ({ page, context
 for (const loggedIn of [false, true]) {
   test(`a tab asks the server when the kept copy is back: ${loggedIn ? 'logged in' : 'logged out'}`, async ({ page }) => {
     await logIn(page);
+    const booted = page.waitForResponse('**/api/settings');
     await page.goto('/');
+    await booted;
     const key = 'startpage.last.settings';
     await expect.poll(() => page.evaluate((k) => localStorage.getItem(k), key)).not.toBeNull();
-    if (!loggedIn) await page.request.post('/api/logout', { data: {} });
+    // Only this request is refused: a real logout would also fail whatever the
+    // page is still loading, and that closes it before the event does.
+    if (!loggedIn) await page.route('**/api/settings', (route) => route.fulfill({ status: 401, json: { error: 'unauthorized' } }));
 
-    const asked = page.waitForResponse((r) => r.url().endsWith('/api/settings'));
+    const asked = page.waitForResponse('**/api/settings');
     await page.evaluate((k) => dispatchEvent(new StorageEvent('storage', { key: k, newValue: null })), key);
     await asked;
     await page.waitForTimeout(300);
