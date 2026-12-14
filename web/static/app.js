@@ -64,30 +64,15 @@ const undrawn = (name) => { delete drawn[name]; };
 // ---------- API ----------
 class AuthError extends Error {}
 
-// Goes up at every logout and login this page sees. What was asked in one
-// session may be answered in the next, and then belongs to nobody: api() drops
-// it as an AuthError. Otherwise private data would be drawn and kept after a
-// logout, and a late 401 would throw out whoever has just logged in.
-let session = 0;
-
-async function api(path, { method = 'GET', body, signal, keepalive = false } = {}) {
+// request only talks to the server; everything but the login goes through api().
+async function request(path, { method = 'GET', body, signal, keepalive = false } = {}) {
   // keepalive lets a save started as the tab goes away outlive the page.
   const init = { method, signal, keepalive, credentials: 'same-origin', headers: {} };
   if (body !== undefined) {
     init.headers['Content-Type'] = 'application/json';
     init.body = JSON.stringify(body);
   }
-  const asked = session;
-  // A login belongs to the session it starts, not to the one it was asked in.
-  const dropLate = () => {
-    if (session !== asked && path !== '/api/login') throw new AuthError('the session has changed');
-  };
   const res = await fetch(path, init);
-  dropLate();
-  if (res.status === 401 && path !== '/api/login') {
-    showLogin();
-    throw new AuthError('unauthorized');
-  }
   if (!res.ok) {
     let msg = `HTTP ${res.status}`;
     try {
@@ -98,8 +83,28 @@ async function api(path, { method = 'GET', body, signal, keepalive = false } = {
     err.status = res.status;
     throw err;
   }
-  const data = res.status === 204 ? null : await res.json();
-  dropLate();
+  return res.status === 204 ? null : res.json();
+}
+
+// Goes up at every logout and login this page sees. What was asked in one
+// session may be answered, or fail, in the next, and then belongs to nobody:
+// api() turns it into an AuthError. Otherwise private data would be drawn and
+// kept after a logout, and a late 401 would throw out whoever has just logged in.
+let session = 0;
+
+async function api(path, options) {
+  const asked = session;
+  let data;
+  try {
+    data = await request(path, options);
+  } catch (e) {
+    if (session === asked) {
+      if (e.status !== 401) throw e;
+      showLogin();
+    }
+    throw new AuthError('unauthorized');
+  }
+  if (session !== asked) throw new AuthError('the session has changed');
   return data;
 }
 
@@ -265,7 +270,7 @@ $('login-form').addEventListener('submit', async (e) => {
   const err = $('login-error');
   err.textContent = '';
   try {
-    await api('/api/login', { method: 'POST', body: { password: $('login-password').value } });
+    await request('/api/login', { method: 'POST', body: { password: $('login-password').value } });
     session++;
     $('login-form').reset();
     boot();
