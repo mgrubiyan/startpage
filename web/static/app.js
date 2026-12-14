@@ -131,22 +131,29 @@ function closeToast() {
   undoHolds.clear();
 }
 
-// Returns the commit's promise, for whoever has to wait until it is through.
-function settleUndo(keepalive = false) {
+// takeUndo ends the wait, whatever comes of it, and returns what was waiting.
+function takeUndo() {
   const u = undoing;
-  if (!u) return undefined;
+  if (!u) return null;
   undoing = null;
   clearTimeout(u.timer);
   closeToast();
-  return u.commit(keepalive);
+  return u;
+}
+
+const committing = new Set(); // deletes on their way to the server
+
+function settleUndo(keepalive = false) {
+  const sent = takeUndo()?.commit(keepalive);
+  if (!sent) return; // nothing waited, or it needed no request
+  committing.add(sent);
+  sent.finally(() => committing.delete(sent));
 }
 
 // Without a session nothing can be deleted any more. The items are back on
 // their lists after the next login.
 function dropUndo() {
-  if (undoing) clearTimeout(undoing.timer);
-  undoing = null;
-  closeToast();
+  takeUndo();
   Object.values(removing).forEach((ids) => ids.clear());
 }
 
@@ -158,14 +165,7 @@ function offerUndo(text, commit, undo) {
   armUndo(undoing);
 }
 
-function takeBack() {
-  const u = undoing;
-  if (!u) return;
-  undoing = null;
-  clearTimeout(u.timer);
-  closeToast();
-  u.undo()?.focus();
-}
+const takeBack = () => takeUndo()?.undo()?.focus();
 
 function holdUndo(why, on) {
   if (on) undoHolds.add(why); else undoHolds.delete(why);
@@ -292,10 +292,19 @@ $('login-form').addEventListener('submit', async (e) => {
   }
 });
 
-$('logout').addEventListener('click', async () => {
+// Deletes need the session, so the logout lets them through first, but a
+// stalled one mustn't keep the page open.
+const LOGOUT_WAIT_MS = 3000;
+
+async function logOut() {
   const status = $('set-status');
   status.textContent = '';
-  await settleUndo(); // a delete still behind its toast needs the session
+  const asked = session;
+  settleUndo();
+  if (committing.size) {
+    await Promise.race([Promise.all(committing), new Promise((resolve) => { setTimeout(resolve, LOGOUT_WAIT_MS); })]);
+    if (session !== asked) return; // ended meanwhile: a new one isn't ours to end
+  }
   try {
     await api('/api/logout', { method: 'POST', body: {} });
   } catch (e) {
@@ -309,15 +318,23 @@ $('logout').addEventListener('click', async () => {
     }
   }
   showLogin();
+}
+
+$('logout').addEventListener('click', async (e) => {
+  const button = e.currentTarget;
+  button.disabled = true;
+  await logOut();
+  button.disabled = false;
 });
 
 // The other tabs share the cookie and the kept copy. showLogin() removes the
 // copy, which they hear about, and they close too instead of writing it anew.
-// If it is there again, someone has logged in since: a tab that slept through
-// both must not wipe the new session's copy.
+// If it is there again, either this tab has just written it or someone has
+// logged in since; the server knows which, and its 401 closes the page.
 addEventListener('storage', (e) => {
-  if (e.key !== LAST + 'settings' || e.newValue !== null) return;
-  if (!$('app').hidden && !recall('settings')) showLogin();
+  if (e.key !== LAST + 'settings' || e.newValue !== null || $('app').hidden) return;
+  if (recall('settings')) api('/api/settings').catch(() => {});
+  else showLogin();
 });
 
 // ---------- clock ----------

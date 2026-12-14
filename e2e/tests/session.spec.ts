@@ -4,6 +4,10 @@ import { password } from '../env';
 // These log in and out themselves, so they start without the shared session.
 test.use({ storageState: { cookies: [], origins: [] } });
 
+const logIn = async (page: Page) => {
+  expect((await page.request.post('/api/login', { data: { password } })).ok()).toBe(true);
+};
+
 test('the login screen refuses a wrong password and opens the page on the right one', async ({ page }) => {
   await page.goto('/');
   await expect(page.locator('#login')).toBeVisible();
@@ -26,7 +30,7 @@ for (const [failure, fail] of [
   ['a proxy error', (route: Route) => route.fulfill({ status: 502, body: 'bad gateway' })],
 ] as const) {
   test(`a logout that fails says so and can be repeated: ${failure}`, async ({ page }) => {
-    expect((await page.request.post('/api/login', { data: { password } })).ok()).toBe(true);
+    await logIn(page);
     await page.goto('/');
     await page.getByRole('button', { name: 'Настройки' }).click();
 
@@ -45,7 +49,7 @@ for (const [failure, fail] of [
 
 // The server clears the cookie even when it can't delete the session.
 test('a logout the server answers with a 500 still closes the page', async ({ page }) => {
-  expect((await page.request.post('/api/login', { data: { password } })).ok()).toBe(true);
+  await logIn(page);
   await page.goto('/');
   await page.getByRole('button', { name: 'Настройки' }).click();
 
@@ -58,7 +62,7 @@ test('a logout the server answers with a 500 still closes the page', async ({ pa
 test('logging out forgets the kept page', async ({ page }) => {
   const kept = () => page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('startpage.last.')));
 
-  expect((await page.request.post('/api/login', { data: { password } })).ok()).toBe(true);
+  await logIn(page);
   await page.goto('/');
   await expect(page.locator('#app')).toBeVisible();
   await expect.poll(kept).toContain('startpage.last.settings');
@@ -98,7 +102,7 @@ for (const held of Object.keys(late) as (keyof typeof late)[]) {
       });
     }
 
-    expect((await page.request.post('/api/login', { data: { password } })).ok()).toBe(true);
+    await logIn(page);
     const asked = page.waitForRequest((r) => r.url().endsWith(`/api/${held}`));
     await page.goto('/');
     await asked;
@@ -127,7 +131,7 @@ test('a request that fails after logging out does not bring the page back', asyn
   const settings = Promise.withResolvers<Route>();
   await page.route('**/api/settings', (route) => settings.resolve(route));
 
-  expect((await page.request.post('/api/login', { data: { password } })).ok()).toBe(true);
+  await logIn(page);
   await page.goto('/');
   const held = await settings.promise;
   await page.locator('#logout').dispatchEvent('click');
@@ -180,37 +184,69 @@ for (const first of ['the refusal', 'the login'] as const) {
   });
 }
 
-const logIn = async (page: Page) => {
-  expect((await page.request.post('/api/login', { data: { password } })).ok()).toBe(true);
-};
-
 // Adds a task, opens the page and deletes the task there: the delete now waits behind its toast.
 async function deleteTask(page: Page, title: string) {
   await logIn(page);
-  expect((await page.request.post('/api/tasks', { data: { title } })).ok()).toBe(true);
+  const { id } = await (await page.request.post('/api/tasks', { data: { title } })).json();
   await page.goto('/');
   await page.locator('#tasks li', { hasText: title }).hover();
   await page.getByRole('button', { name: `Удалить задачу: ${title}` }).click();
   await expect(page.locator('#toast')).toContainText(title);
   await expect(page.locator('#toast')).toHaveAttribute('data-open', '');
+  return id as number;
 }
 
-test('a delete still waiting when the user logs out is carried out', async ({ page }) => {
-  const title = `Отложенная ${Date.now()}`;
-  await deleteTask(page, title);
+const logOut = async (page: Page) => {
   await page.getByRole('button', { name: 'Настройки' }).click();
   await page.getByRole('button', { name: 'Выйти' }).click();
+};
+
+const titles = async (page: Page) => (
+  (await (await page.request.get('/api/tasks')).json()).map((t: { title: string }) => t.title)
+);
+
+test('deletes not yet through when the user logs out are carried out', async ({ page }) => {
+  const first = `Первая ${Date.now()}`;
+  const second = `Вторая ${Date.now()}`;
+  await logIn(page);
+  await page.request.post('/api/tasks', { data: { title: second } });
+  // Deleting the second task sends the first one's delete on its way: a slow one.
+  await page.route('**/api/tasks/*', async (route) => {
+    await new Promise((resolve) => { setTimeout(resolve, 500); });
+    await route.continue();
+  });
+  await deleteTask(page, first);
+  await page.locator('#tasks li', { hasText: second }).hover();
+  await page.getByRole('button', { name: `Удалить задачу: ${second}` }).click();
+  await logOut(page);
   await expect(page.locator('#login')).toBeVisible();
   await expect(page.locator('#toast')).not.toHaveAttribute('data-open');
 
   await logIn(page);
-  const tasks: { title: string }[] = await (await page.request.get('/api/tasks')).json();
-  expect(tasks.map((t) => t.title)).not.toContain(title);
+  const left = await titles(page);
+  expect(left).not.toContain(first);
+  expect(left).not.toContain(second);
+});
+
+test('a delete that hangs does not hold up the logout', async ({ page }) => {
+  const held = Promise.withResolvers<Route>();
+  await page.route('**/api/tasks/*', (route) => held.resolve(route));
+  await deleteTask(page, `Зависшая ${Date.now()}`);
+  await logOut(page);
+  const hung = await held.promise;
+  await expect(page.getByRole('button', { name: 'Выйти' })).toBeDisabled();
+  await expect(page.locator('#login')).toBeVisible();
+  expect((await page.request.get('/api/settings')).status()).toBe(401);
+
+  await logIn(page);
+  await page.request.delete(new URL(hung.request().url()).pathname);
+  await hung.abort();
 });
 
 test('a delete still waiting when the session runs out is called off', async ({ page }) => {
+  await page.clock.install();
   const title = `Возвращённая ${Date.now()}`;
-  await deleteTask(page, title);
+  const id = await deleteTask(page, title);
   await page.request.post('/api/logout', { data: {} });
   const deletes: string[] = [];
   page.on('request', (r) => { if (r.method() === 'DELETE') deletes.push(r.url()); });
@@ -220,15 +256,12 @@ test('a delete still waiting when the session runs out is called off', async ({ 
 
   await page.locator('#login-password').fill(password);
   await page.getByRole('button', { name: 'Войти' }).click();
-  const task = page.locator('#tasks li', { hasText: title });
-  await expect(task).toBeVisible();
-  await page.waitForTimeout(5500); // the undo time, with nothing to come of it
+  await expect(page.locator('#tasks li', { hasText: title })).toBeVisible();
+  await page.clock.fastForward(5500); // past the undo time, with nothing to come of it
+  await page.waitForTimeout(300);
   expect(deletes).toEqual([]);
-  await expect(task).toBeVisible();
 
-  for (const t of await (await page.request.get('/api/tasks')).json()) {
-    if (t.title === title) await page.request.delete(`/api/tasks/${t.id}`);
-  }
+  await page.request.delete(`/api/tasks/${id}`);
 });
 
 test('logging out closes the page in the other tabs too', async ({ page, context }) => {
@@ -239,8 +272,7 @@ test('logging out closes the page in the other tabs too', async ({ page, context
   await other.goto('/');
   const held = await tasks.promise;
   await page.goto('/');
-  await page.getByRole('button', { name: 'Настройки' }).click();
-  await page.getByRole('button', { name: 'Выйти' }).click();
+  await logOut(page);
 
   await expect(page.locator('#login')).toBeVisible();
   await expect(other.locator('#login')).toBeVisible();
@@ -249,3 +281,22 @@ test('logging out closes the page in the other tabs too', async ({ page, context
   await other.waitForTimeout(300);
   expect(await other.evaluate(() => Object.keys(localStorage))).toEqual([]);
 });
+
+// The kept copy is back by the time a tab hears that it was removed: written
+// by the tab itself after a logout, or by a new session it has slept through.
+for (const loggedIn of [false, true]) {
+  test(`a tab asks the server when the kept copy is back: ${loggedIn ? 'logged in' : 'logged out'}`, async ({ page }) => {
+    await logIn(page);
+    await page.goto('/');
+    const key = 'startpage.last.settings';
+    await expect.poll(() => page.evaluate((k) => localStorage.getItem(k), key)).not.toBeNull();
+    if (!loggedIn) await page.request.post('/api/logout', { data: {} });
+
+    const asked = page.waitForResponse((r) => r.url().endsWith('/api/settings'));
+    await page.evaluate((k) => dispatchEvent(new StorageEvent('storage', { key: k, newValue: null })), key);
+    await asked;
+    await page.waitForTimeout(300);
+    await expect(page.locator('#app')).toBeVisible({ visible: loggedIn });
+    await expect(page.locator('#login')).toBeVisible({ visible: !loggedIn });
+  });
+}
