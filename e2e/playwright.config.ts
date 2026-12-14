@@ -19,6 +19,9 @@ export default defineConfig({
     storageState: stateFile,
     locale: 'ru-RU',
     trace: 'retain-on-failure',
+    // Nothing outside the server: bookmark icons come from Google, and a slow
+    // one holds up the load event that goto() and reload() wait for.
+    launchOptions: { args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'] },
   },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
   webServer: {
@@ -33,7 +36,7 @@ export default defineConfig({
       STARTPAGE_ADDR: `127.0.0.1:${port}`,
       STARTPAGE_PASSWORD: password,
       // The session tests log in several times; at 5 a minute a repeated run (--repeat-each) is refused.
-      STARTPAGE_LOGIN_RATE: '60',
+      STARTPAGE_LOGIN_RATE: '600',
     },
   },
 });
