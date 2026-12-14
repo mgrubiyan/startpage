@@ -22,7 +22,8 @@ Server layout and setup: `deploy/README.md`.
 
 ## Layout
 
-- `cmd/startpage`: wiring. `internal/httpapi`: routes, auth, handlers. `internal/store`: interfaces,
+- `cmd/startpage`: wiring. `internal/httpapi`: routes, auth, handlers.
+- `internal/store`: domain types and errors. Store interfaces live in the packages that use them;
   `store/postgres` implements them and embeds `migrations/`.
 - One package per upstream: `weather`, `rates`, `markets`, `calendar`, `suggest`, `art`, `telegram`.
 - `web/static`: `index.html`, `style.css`, `app.js`. No framework, no build step.
