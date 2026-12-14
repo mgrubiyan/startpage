@@ -183,11 +183,11 @@ $('toast').addEventListener('pointermove', (e) => {
 $('toast').addEventListener('pointerleave', () => { undoPointer = [-1e4, -1e4]; holdUndo('pointer', false); });
 $('toast').addEventListener('focusin', () => holdUndo('focus', true));
 $('toast').addEventListener('focusout', () => holdUndo('focus', false));
+const typingIn = (node) => node.matches('input:not([type="checkbox"]), textarea, select');
 // ⌘Z / Ctrl+Z, outside a text field (which has its own undo).
 document.addEventListener('keydown', (e) => {
   if (!undoing || e.key.toLowerCase() !== 'z' || !(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return;
-  const t = e.target;
-  if (t.closest && t.closest('input, textarea, select, [contenteditable]')) return;
+  if (typingIn(e.target)) return;
   e.preventDefault();
   takeBack();
 });
@@ -1388,6 +1388,12 @@ $('search').addEventListener('focusout', (e) => {
   if (!$('search').contains(e.relatedTarget)) closePrefixes();
 });
 
+// Calls off the suggestions still on their way, which would open the list again.
+function stopSuggesting() {
+  clearTimeout(suggestTimer);
+  suggestCtrl?.abort();
+}
+
 function hideSuggestions() {
   sugList.hidden = true;
   sugList.textContent = '';
@@ -1446,8 +1452,7 @@ async function fetchSuggestions() {
 // on their way are called off, and the query is selected: typing replaces it.
 function go() {
   const r = resolveQuery(q.value);
-  clearTimeout(suggestTimer);
-  if (suggestCtrl) suggestCtrl.abort();
+  stopSuggesting();
   hideSuggestions();
   if (!r) return;
   updateHint();
@@ -1470,10 +1475,13 @@ q.addEventListener('keydown', (e) => {
   }
   if (e.key === 'ArrowDown') { e.preventDefault(); highlight(active + 1); }
   else if (e.key === 'ArrowUp') { e.preventDefault(); highlight(active - 1); }
-  else if (e.key === 'Escape') { hideSuggestions(); }
+  else if (e.key === 'Escape') { stopSuggesting(); hideSuggestions(); }
 });
 
-q.addEventListener('blur', () => setTimeout(hideSuggestions, 100));
+q.addEventListener('blur', () => {
+  stopSuggesting();
+  setTimeout(hideSuggestions, 100);
+});
 
 $('search').addEventListener('submit', (e) => {
   e.preventDefault();
@@ -1491,21 +1499,23 @@ function shortcutKey(e) {
   return RUSSIAN_KEYS[`${e.code} ${key}`] || key;
 }
 
-const typingIn = (node) => node.matches('input:not([type="checkbox"]), textarea, select');
+let held = ''; // the key that has just worked as a shortcut
 
 document.addEventListener('keydown', (e) => {
-  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || e.isComposing || e.defaultPrevented) return;
-  if ($('app').hidden || $('keys').open) return;
-  if (typingIn(e.target)) {
-    if (e.key === 'Escape' && e.target === noteEl) noteEl.blur();
+  if (e.repeat) {
+    if (e.code === held) e.preventDefault(); // or it would be typed into the field it led to
     return;
   }
+  held = '';
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if ($('app').hidden || $('keys').open || typingIn(e.target)) return;
   const key = shortcutKey(e);
-  if (key === '/') q.select(); // focuses it too
+  if (key === '/') { q.focus(); q.select(); }
   else if (key === 'n') noteEl.focus();
   else if (key === '?') $('keys').showModal();
   else if (/^[1-9]$/.test(key)) $('bookmarks').querySelectorAll('a')[key - 1]?.click();
   else return;
+  held = e.code;
   e.preventDefault(); // or the character lands in the field just focused
 });
 
@@ -1722,6 +1732,7 @@ noteEl.addEventListener('input', () => {
   note.timer = setTimeout(saveNote, 700);
 });
 noteEl.addEventListener('blur', () => saveNote());
+noteEl.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.isComposing) noteEl.blur(); });
 
 document.addEventListener('visibilitychange', () => {
   if ($('app').hidden) return;

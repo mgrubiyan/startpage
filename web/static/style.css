@@ -661,7 +661,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   .bookmarks .label { font-size: 12px; }
 }
 
-/* ---------- undo toast ---------- */
+/* ---------- keyboard shortcuts ---------- */
 .keys {
   width: min(380px, calc(100vw - 32px));
   padding: 20px;
@@ -677,9 +677,10 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .keys dl > div { display: flex; align-items: baseline; gap: 12px; padding: 5px 0; }
 .keys dt { flex: 0 0 76px; color: var(--muted); }
 .keys dd { margin: 0; }
-.keys p { margin: 12px 0; font-size: 13px; }
+.keys p { margin: 12px 0; }
 .keys form { text-align: right; }
 
+/* ---------- undo toast ---------- */
 .toast {
   position: fixed;
   left: 50%;

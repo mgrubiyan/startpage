@@ -8,6 +8,11 @@ async function open(page: Page) {
   await expect(page.locator('#q')).not.toBeFocused();
 }
 
+// For what the keyboard here can't do: a key held down, another layout.
+const keydown = (page: Page, init: KeyboardEventInit) => page.evaluate((i) => {
+  document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...i }));
+}, init);
+
 test('/ goes to the search, n to the note, and Esc leaves them', async ({ page }) => {
   await open(page);
   const q = page.locator('#q');
@@ -40,12 +45,9 @@ test('/ goes to the search, n to the note, and Esc leaves them', async ({ page }
 
 test('a digit opens the bookmark in that place in a new tab', async ({ page, context }) => {
   await context.route('https://*.example/**', (route) => route.fulfill({ contentType: 'text/html', body: 'ok' }));
-  const ids: number[] = [];
-  for (const b of await (await page.request.get('/api/bookmarks')).json()) await page.request.delete(`/api/bookmarks/${b.id}`);
-  for (const name of ['one', 'two']) {
-    const added = await page.request.post('/api/bookmarks', { data: { title: name, url: `https://${name}.example/` } });
-    ids.push((await added.json()).id);
-  }
+  await page.route('**/api/bookmarks', (route) => route.fulfill({
+    json: ['one', 'two'].map((title, i) => ({ id: i + 1, title, url: `https://${title}.example/` })),
+  }));
   await open(page);
   await expect(page.locator('#bookmarks a')).toHaveCount(2);
 
@@ -59,19 +61,14 @@ test('a digit opens the bookmark in that place in a new tab', async ({ page, con
   const tabs: string[] = [];
   context.on('page', (p) => tabs.push(p.url()));
   await page.keyboard.press('9');
-  const key = (init: KeyboardEventInit) => page.evaluate((i) => {
-    document.body.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...i }));
-  }, init);
-  await key({ key: '1', code: 'Digit1', metaKey: true });
-  await key({ key: '1', code: 'Digit1', ctrlKey: true });
-  await key({ key: '1', code: 'Digit1', repeat: true });
+  await keydown(page, { key: '1', code: 'Digit1', metaKey: true });
+  await keydown(page, { key: '1', code: 'Digit1', ctrlKey: true });
+  await keydown(page, { key: '1', code: 'Digit1', repeat: true });
   await page.locator('#edit-toggle').click();
   await page.locator('#edit-toggle').focus();
   await page.keyboard.press('1');
   await page.waitForTimeout(300);
   expect(tabs).toEqual([]);
-
-  for (const id of ids) await page.request.delete(`/api/bookmarks/${id}`);
 });
 
 test('? lists the shortcuts, also on the Russian layout', async ({ page }) => {
@@ -85,18 +82,45 @@ test('? lists the shortcuts, also on the Russian layout', async ({ page }) => {
   await expect(keys).toBeHidden();
 
   // The same keys there type other characters.
-  const press = (key: string, code: string) => page.evaluate(([k, c]) => {
-    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: k, code: c, bubbles: true, cancelable: true }));
-  }, [key, code]);
-  await press(',', 'Slash');
+  await keydown(page, { key: ',', code: 'Slash' });
   await expect(keys).toBeVisible();
   await page.getByRole('button', { name: 'Закрыть' }).click();
   await expect(keys).toBeHidden();
-  await press('т', 'KeyN');
+  await keydown(page, { key: 'т', code: 'KeyN' });
   await expect(page.locator('#note')).toBeFocused();
   await page.keyboard.press('Escape');
-  await press('.', 'Slash');
+  await keydown(page, { key: '.', code: 'Slash' });
   await expect(page.locator('#q')).toBeFocused();
+});
+
+test('a shortcut held down types nothing into the field it leads to', async ({ page }) => {
+  await open(page);
+  const note = page.locator('#note');
+  await expect(note).toBeEditable();
+  const text = await note.inputValue();
+  await page.keyboard.down('n');
+  await page.keyboard.down('n'); // down again without up is a repeat
+  await page.keyboard.down('n');
+  await page.keyboard.up('n');
+  await expect(note).toBeFocused();
+  await expect(note).toHaveValue(text);
+  await page.keyboard.type('nn'); // pressed afresh, it's a letter again
+  await expect(note).not.toHaveValue(text);
+  await note.fill(text);
+});
+
+test('suggestions that come after Esc do not open the list', async ({ page }) => {
+  await page.route('**/api/suggest?*', async (route) => {
+    await new Promise((done) => { setTimeout(done, 400); });
+    await route.fulfill({ json: { suggestions: ['погода завтра'] } }).catch(() => {}); // called off
+  });
+  await page.goto('/');
+  const asked = page.waitForRequest('**/api/suggest?*');
+  await page.locator('#q').pressSequentially('погода');
+  await asked;
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(700);
+  await expect(page.locator('#suggestions')).toBeHidden();
 });
 
 test.describe('signed out', () => {
