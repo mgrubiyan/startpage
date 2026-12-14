@@ -261,7 +261,16 @@ $('login-form').addEventListener('submit', async (e) => {
 });
 
 $('logout').addEventListener('click', async () => {
-  try { await api('/api/logout', { method: 'POST', body: {} }); } catch { /* cookie is cleared either way */ }
+  const status = $('set-status');
+  status.textContent = '';
+  try {
+    await api('/api/logout', { method: 'POST', body: {} });
+  } catch (e) {
+    // Only the server can clear the cookie. Without its answer the login screen
+    // would be a lie: the next reload would open the page without a password.
+    if (!ignorable(e)) status.textContent = 'Выйти не удалось, попробуй ещё раз: ' + e.message;
+    return;
+  }
   showLogin();
 });
 
