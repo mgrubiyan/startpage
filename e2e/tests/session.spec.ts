@@ -210,12 +210,12 @@ test('deletes not yet through when the user logs out are carried out', async ({ 
   const second = `Вторая ${Date.now()}`;
   await logIn(page);
   await page.request.post('/api/tasks', { data: { title: second } });
+  const slow = await deleteTask(page, first);
   // Deleting the second task sends the first one's delete on its way: a slow one.
-  await page.route('**/api/tasks/*', async (route) => {
-    await new Promise((resolve) => { setTimeout(resolve, 500); });
+  await page.route(`**/api/tasks/${slow}`, async (route) => {
+    await new Promise((resolve) => { setTimeout(resolve, 1000); });
     await route.continue();
   });
-  await deleteTask(page, first);
   await page.locator('#tasks li', { hasText: second }).hover();
   await page.getByRole('button', { name: `Удалить задачу: ${second}` }).click();
   await logOut(page);
