@@ -43,7 +43,7 @@ are visible to Google.
   in «Изменить» they are dragged into order (or moved with Alt+←/→).
 - **Tasks and notes**: a to-do list and a scratchpad that saves itself as you type.
 - **Service monitor**: background prober with latency, last error and 24h uptime per service,
-  plus optional Telegram alerts when a service goes down or comes back.
+  shown on open pages as soon as a round is done (server-sent events), plus optional Telegram alerts when a service goes down or comes back.
 - **Morning digest**: with the Telegram bot set, one message a day (08:00 Moscow time by
   default): the weather, today's events, the CBR rates and any service that is down.
 - **Single-user login**: password, server-side sessions, rate-limited.
@@ -66,6 +66,7 @@ internal/calendar        iCalendar feeds: download, parse, expand recurrences in
 internal/suggest         search suggestions client (Google → DuckDuckGo fallback)
 internal/art             painting of the day: Cleveland Museum of Art Open Access client + daily holder
 internal/monitor         ticker-driven prober with a bounded worker pool, down/up alerts
+internal/live            fan-out hub that tells open pages when the services have changed
 internal/telegram        Telegram Bot API client for the alerts and the digest
 internal/digest          the morning digest: schedule and message
 internal/demo            monitor targets seeded into an empty demo database
@@ -107,6 +108,22 @@ when the tab is hidden (as a `keepalive` request, so closing the tab doesn't los
   hasn't seen. With two windows edited side by side, the last save wins.
 - The text is stored as typed: no trimming, line breaks and tabs kept, CRLF turned into LF,
   other control characters refused. 10 000 characters, checked by the API and by a `CHECK`.
+
+**Live statuses.** `GET /api/events` is a stream of server-sent events. It says only that the
+services or their checks have changed, and the page then asks for `/api/services` as usual. So
+there is one way to read the data and one access check, and a stream that outlives its session
+gives nothing away.
+- `live.Hub` fans the signal out. Each subscriber has a channel with room for one signal, and
+  unread ones merge, so a slow page never holds up the monitor.
+- The server's `WriteTimeout` covers a whole response. The stream sets a deadline per write
+  instead (`http.ResponseController`), and a heartbeat every 25 s finds clients that are gone.
+- `Shutdown` waits for open requests, and a stream never ends by itself: the hub is closed first
+  (`RegisterOnShutdown`), and browsers reconnect to the new process.
+- `Cache-Control: no-transform` keeps a proxy from compressing the stream and holding events back.
+- Only a tab in view keeps a stream open: over HTTP/1.1 a browser allows six connections per
+  server, and every new tab is a start page.
+- At most 200 streams are open at once, since on the demo anyone may open one. A page that gets
+  none polls every 30 s and tries again.
 
 **Calendar.** A published feed is read-only and needs no Apple ID on the server: on the
 iPhone, Calendar → Calendars → ⓘ next to an iCloud calendar → Public Calendar → Share Link
@@ -245,6 +262,7 @@ are open and writes are refused). JSON in, JSON out.
 | `DELETE` | `/api/tasks/completed` | removes every done task: `{"deleted": n}` |
 | `GET` / `POST` | `/api/services` | list with last check, 24h uptime and `history` (24 hourly slots: checks, passed, average latency) / add `{"name", "url"}` |
 | `DELETE` | `/api/services/{id}` | |
+| `GET` | `/api/events` | server-sent events: `services` when a monitor round is done or the list has changed; `503` when too many are open |
 | `GET` | `/api/weather` | current weather and a five-day forecast (`days`, with sunrise/sunset) for the configured city |
 | `GET` | `/api/rates` | USD and EUR from the CBR, with previous values |
 | `GET` | `/api/markets` | crypto and MOEX boards for the settings' tickers, each with its source, delay, `stale`/`error` and the `missing` tickers; `available: false` with a `reason` on the demo |

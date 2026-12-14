@@ -249,6 +249,7 @@ const stopTimers = () => { timers.forEach(clearInterval); timers = []; };
 function showLogin() {
   session++;
   stopTimers();
+  closeStream();
   clearArt(); // the painting comes from a private route; the login screen stays plain
   forgetAll(); // nor does the next person at this browser get the last page
   $('app').hidden = true;
@@ -1210,8 +1211,6 @@ function renderServices(items) {
 
 async function loadServices() {
   try {
-    // Polled every 30s while the monitor checks about once a minute, so most
-    // answers are the same one: show() skips those.
     show('services', await api('/api/services'), renderServices);
   } catch (e) {
     if (ignorable(e)) return;
@@ -1220,6 +1219,41 @@ async function loadServices() {
     foldServices();
     $('services').textContent = 'Статусы не загрузились: ' + e.message;
   }
+}
+
+// The server says when the monitor has finished a round or the list has changed.
+// Only a tab in view listens: over HTTP/1.1 a browser opens six connections to a
+// server at most, and a few forgotten start pages would use them all up.
+let stream = null;
+let missed = false; // the stream broke off, and something may have happened since
+
+const streaming = () => stream?.readyState === EventSource.OPEN;
+
+function openStream() {
+  if (stream || document.hidden) return;
+  stream = new EventSource('/api/events');
+  stream.addEventListener('services', loadServices);
+  stream.addEventListener('open', () => {
+    if (missed) loadServices();
+    missed = false;
+  });
+  stream.addEventListener('error', () => {
+    missed = true;
+    // The browser reconnects by itself unless it was refused: then the poll tries again.
+    if (stream?.readyState === EventSource.CLOSED) closeStream();
+  });
+}
+
+function closeStream() {
+  stream?.close();
+  stream = null;
+  missed = false; // whoever opens the next one asks for the list as well
+}
+
+function pollServices() {
+  if (document.hidden || streaming()) return;
+  loadServices();
+  openStream();
 }
 
 $('services-edit').addEventListener('click', (e) => {
@@ -1239,8 +1273,9 @@ $('add-service').addEventListener('submit', async (e) => {
     err.textContent = '';
     form.reset();
     loadServices();
-    // The server probes a new service right away; pick the result up shortly.
-    setTimeout(loadServices, 2000);
+    // The server probes a new service right away, and the stream tells when it
+    // is done. Without one, pick the result up shortly.
+    if (!streaming()) setTimeout(loadServices, 2000);
   } catch (ex) {
     if (!ignorable(ex)) err.textContent = ex.message;
   }
@@ -1692,11 +1727,14 @@ document.addEventListener('visibilitychange', () => {
   if ($('app').hidden) return;
   if (document.visibilityState === 'hidden') {
     saveNote({ keepalive: true });
+    closeStream();
   } else {
-    // Another tab may have changed both while this one was in the background.
+    // Another tab may have changed these while this one was in the background.
     loadNote();
     loadTasks();
     loadMarkets();
+    loadServices();
+    openStream();
   }
 });
 
@@ -1832,7 +1870,8 @@ async function boot() {
   every(loadRates, 60 * 60 * 1000);
   // Prices move by the minute, but a tab in the background needn't keep asking.
   every(() => { if (document.visibilityState === 'visible') loadMarkets(); }, 60 * 1000);
-  every(loadServices, 30 * 1000);
+  openStream();
+  every(pollServices, 30 * 1000); // only while there is no stream
   // The server keeps each feed 10 minutes; this also turns the page over at midnight.
   every(() => { if (document.visibilityState === 'visible') loadCalendar(); }, 5 * 60 * 1000);
 }

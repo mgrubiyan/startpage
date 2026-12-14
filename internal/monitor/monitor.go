@@ -43,6 +43,7 @@ type Config struct {
 	Workers   int           // max concurrent probes
 	Retention time.Duration // how long check history is kept
 	Notifier  Notifier      // nil: no alerts
+	OnRound   func()        // called after a round is recorded; must not block; may be nil
 }
 
 const (
@@ -163,6 +164,8 @@ func (m *Monitor) round(ctx context.Context) {
 	}
 	if err := m.store.RecordChecks(ctx, checks); err != nil {
 		m.logger.Error("monitor: record checks", "err", err)
+	} else if m.cfg.OnRound != nil {
+		m.cfg.OnRound()
 	}
 	if m.cfg.Notifier != nil {
 		m.pending = append(m.pending, m.transitions(services, checks)...)

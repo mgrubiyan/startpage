@@ -38,8 +38,10 @@ type Deps struct {
 	Ping func(ctx context.Context) error
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
-	// OnServicesChanged is called after a service is added or removed; may be nil.
+	// OnServicesChanged is called after a service is added; may be nil.
 	OnServicesChanged func()
+	// Changes feeds GET /api/events and hears of services added and removed here.
+	Changes ChangeFeed
 	// Demo serves a public read-only showcase: reads need no session, writes
 	// (including login) get 403. Auth may be nil in this mode.
 	Demo bool
@@ -79,6 +81,7 @@ func (a *api) routes() []route {
 		{"GET /api/services", a.listServices, false},
 		{"POST /api/services", a.createService, false},
 		{"DELETE /api/services/{id}", a.deleteService, false},
+		{"GET /api/events", a.streamEvents, false},
 		{"GET /api/weather", a.getWeather, false},
 		{"GET /api/rates", a.getRates, false},
 		{"GET /api/suggest", a.getSuggestions, false},
@@ -112,6 +115,7 @@ func New(d Deps) http.Handler {
 		logger:            d.Logger,
 		now:               d.Now,
 		onServicesChanged: d.OnServicesChanged,
+		changes:           d.Changes,
 		demo:              d.Demo,
 		suggestLimiter:    d.SuggestLimiter,
 	}

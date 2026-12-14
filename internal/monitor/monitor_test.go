@@ -228,3 +228,32 @@ func TestShutdownDropsInterruptedRound(t *testing.T) {
 		t.Fatalf("interrupted round recorded as %d rounds: shutdown would look like an outage", n)
 	}
 }
+
+// A page that hears of a round asks for the statuses at once, so the round
+// must be in the store by then.
+func TestOnRoundFollowsTheRecord(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer srv.Close()
+	st := newFakeStore(store.Service{ID: 1, URL: srv.URL})
+	recorded := make(chan int, 10)
+	m := New(st, quietLogger(), Config{
+		Interval: time.Hour,
+		OnRound:  func() { recorded <- len(st.Rounds()) },
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); m.Run(ctx) }()
+	defer func() { cancel(); <-done }()
+
+	for want := 1; want <= 2; want++ {
+		select {
+		case got := <-recorded:
+			if got != want {
+				t.Fatalf("round %d announced with %d rounds in the store", want, got)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("round %d was not announced", want)
+		}
+		m.Trigger()
+	}
+}
