@@ -30,7 +30,14 @@ func streamServer(t *testing.T, hub *live.Hub) *httptest.Server {
 	return srv
 }
 
-func openStream(t *testing.T, srv *httptest.Server) *http.Response {
+type stream struct {
+	status int
+	header http.Header
+	lines  *bufio.Scanner
+	close  func() error
+}
+
+func openStream(t *testing.T, srv *httptest.Server) stream {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	t.Cleanup(cancel)
@@ -44,14 +51,13 @@ func openStream(t *testing.T, srv *httptest.Server) *http.Response {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = resp.Body.Close() })
-	return resp
+	return stream{resp.StatusCode, resp.Header, bufio.NewScanner(resp.Body), resp.Body.Close}
 }
 
-// nextEvent returns the name of the next event, or "" at the end of the stream.
-func nextEvent(t *testing.T, lines *bufio.Scanner) string {
-	t.Helper()
-	for lines.Scan() {
-		if name, ok := strings.CutPrefix(lines.Text(), "event: "); ok {
+// next returns the name of the next event, or "" at the end of the stream.
+func (s stream) next() string {
+	for s.lines.Scan() {
+		if name, ok := strings.CutPrefix(s.lines.Text(), "event: "); ok {
 			return name
 		}
 	}
@@ -60,19 +66,18 @@ func nextEvent(t *testing.T, lines *bufio.Scanner) string {
 
 func TestEventsOutliveServerTimeouts(t *testing.T) {
 	hub := live.NewHub(1)
-	resp := openStream(t, streamServer(t, hub))
-	if ct := resp.Header.Get("Content-Type"); resp.StatusCode != http.StatusOK || ct != "text/event-stream" {
-		t.Fatalf("stream = %d %q", resp.StatusCode, ct)
+	events := openStream(t, streamServer(t, hub))
+	if ct := events.header.Get("Content-Type"); events.status != http.StatusOK || ct != "text/event-stream" {
+		t.Fatalf("stream = %d %q", events.status, ct)
 	}
-	if cc := resp.Header.Get("Cache-Control"); !strings.Contains(cc, "no-transform") {
+	if cc := events.header.Get("Cache-Control"); !strings.Contains(cc, "no-transform") {
 		t.Errorf("Cache-Control = %q: a proxy may compress and hold back events", cc)
 	}
-	lines := bufio.NewScanner(resp.Body)
 	for i := range 2 {
 		time.Sleep(250 * time.Millisecond) // past both timeouts
 		hub.Publish()
-		if got := nextEvent(t, lines); got != "services" {
-			t.Fatalf("event %d = %q, want services (stream error: %v)", i, got, lines.Err())
+		if got := events.next(); got != "services" {
+			t.Fatalf("event %d = %q, want services (stream error: %v)", i, got, events.lines.Err())
 		}
 	}
 }
@@ -135,13 +140,13 @@ func TestEventsHeadDoesNotHang(t *testing.T) {
 func TestEventsLimitAndRelease(t *testing.T) {
 	srv := streamServer(t, live.NewHub(1))
 	first := openStream(t, srv)
-	if resp := openStream(t, srv); resp.StatusCode != http.StatusServiceUnavailable {
-		t.Fatalf("stream over the limit = %d, want 503", resp.StatusCode)
+	if second := openStream(t, srv); second.status != http.StatusServiceUnavailable {
+		t.Fatalf("stream over the limit = %d, want 503", second.status)
 	}
 	// A client that leaves frees its place.
-	_ = first.Body.Close()
+	_ = first.close()
 	deadline := time.Now().Add(3 * time.Second)
-	for openStream(t, srv).StatusCode != http.StatusOK {
+	for openStream(t, srv).status != http.StatusOK {
 		if time.Now().After(deadline) {
 			t.Fatal("the place of a client that left was not freed")
 		}
@@ -151,14 +156,13 @@ func TestEventsLimitAndRelease(t *testing.T) {
 
 func TestShutdownEndsStreams(t *testing.T) {
 	srv := streamServer(t, live.NewHub(1))
-	resp := openStream(t, srv)
+	events := openStream(t, srv)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	if err := srv.Config.Shutdown(ctx); err != nil {
 		t.Fatalf("shutdown with an open stream: %v", err)
 	}
-	lines := bufio.NewScanner(resp.Body)
-	if got := nextEvent(t, lines); got != "" || lines.Err() != nil {
-		t.Fatalf("stream ended with event %q, error %v; want a clean end", got, lines.Err())
+	if got := events.next(); got != "" || events.lines.Err() != nil {
+		t.Fatalf("stream ended with event %q, error %v; want a clean end", got, events.lines.Err())
 	}
 }
