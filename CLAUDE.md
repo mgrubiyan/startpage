@@ -40,10 +40,10 @@ Server layout and setup: `deploy/README.md`.
   publicly without a contract.
 - Schema changes are a new numbered file in `migrations/`; never edit one that has shipped.
 - Private data that `app.js` keeps in `localStorage` must be wiped by `showLogin()`.
-- `/api/events` carries signals, never data: the page refetches through the normal endpoints. A
-  handler that streams must set its own write deadlines and end on shutdown.
 - Scope CSS colour classes to their widget; bare names like `.up` and `.down` collide.
 - A new endpoint, setting or feature is also described in README.md.
+- `/api/events` carries signals, never data: the page refetches through the normal endpoints. A
+  handler that streams must set its own write deadlines and end on shutdown.
 
 ## Tests
 

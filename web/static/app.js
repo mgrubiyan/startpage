@@ -249,9 +249,9 @@ const stopTimers = () => { timers.forEach(clearInterval); timers = []; };
 function showLogin() {
   session++;
   stopTimers();
-  closeStream();
   clearArt(); // the painting comes from a private route; the login screen stays plain
   forgetAll(); // nor does the next person at this browser get the last page
+  closeStream();
   $('app').hidden = true;
   $('login').hidden = false;
   $('login-password').focus();
