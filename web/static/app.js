@@ -282,7 +282,20 @@ $('login-form').addEventListener('submit', async (e) => {
 });
 
 $('logout').addEventListener('click', async () => {
-  try { await api('/api/logout', { method: 'POST', body: {} }); } catch { /* cookie is cleared either way */ }
+  const status = $('set-status');
+  status.textContent = '';
+  try {
+    await api('/api/logout', { method: 'POST', body: {} });
+  } catch (e) {
+    if (ignorable(e)) return;
+    // Only the server can clear the cookie, and it does so even in its own 500.
+    // Without its answer (none at all, or a proxy's 502) the login screen would
+    // be a lie: the next reload would open the page without a password.
+    if (e.status !== 500) {
+      status.textContent = 'Выйти не удалось, попробуй ещё раз: ' + e.message;
+      return;
+    }
+  }
   showLogin();
 });
 
