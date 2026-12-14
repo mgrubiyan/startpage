@@ -43,6 +43,18 @@ for (const [failure, fail] of [
   });
 }
 
+// The server clears the cookie even when it can't delete the session.
+test('a logout the server answers with a 500 still closes the page', async ({ page }) => {
+  expect((await page.request.post('/api/login', { data: { password } })).ok()).toBe(true);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Настройки' }).click();
+
+  await page.route('**/api/logout', (route) => route.fulfill({ status: 500, json: { error: 'internal error' } }));
+  await page.getByRole('button', { name: 'Выйти' }).click();
+  await expect(page.locator('#login')).toBeVisible();
+  await expect(page.locator('#app')).toBeHidden();
+});
+
 test('logging out forgets the kept page', async ({ page }) => {
   const kept = () => page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('startpage.last.')));
 
