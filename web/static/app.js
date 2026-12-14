@@ -253,6 +253,7 @@ function showLogin() {
   forgetAll(); // nor does the next person at this browser get the last page
   $('app').hidden = true;
   $('login').hidden = false;
+  $('keys').close(); // an open dialog would keep the login out of reach
   $('login-password').focus();
 }
 
@@ -1371,6 +1372,7 @@ function openPrefixes() {
     });
     prefixes.append(b);
   });
+  prefixes.append(el('p', 'prefix-note keys-hint', 'Esc, затем ? — горячие клавиши'));
   prefixes.hidden = false;
   hintButton.setAttribute('aria-expanded', 'true');
 }
@@ -1461,7 +1463,11 @@ q.addEventListener('input', () => {
 });
 
 q.addEventListener('keydown', (e) => {
-  if (sugList.hidden) return;
+  if (sugList.hidden) {
+    // The page opens with the cursor here: Esc leaves the field, and then the shortcuts work.
+    if (e.key === 'Escape' && prefixes.hidden && !e.isComposing) q.blur();
+    return;
+  }
   if (e.key === 'ArrowDown') { e.preventDefault(); highlight(active + 1); }
   else if (e.key === 'ArrowUp') { e.preventDefault(); highlight(active - 1); }
   else if (e.key === 'Escape') { hideSuggestions(); }
@@ -1472,6 +1478,35 @@ q.addEventListener('blur', () => setTimeout(hideSuggestions, 100));
 $('search').addEventListener('submit', (e) => {
   e.preventDefault();
   go();
+});
+
+// ---------- keyboard shortcuts ----------
+// Single keys, so only while nothing is being typed. They go by the character,
+// which is where it says on any Latin keyboard; on the Russian one the same
+// keys type something else and are told by their place.
+const RUSSIAN_KEYS = { 'Slash .': '/', 'Slash ,': '?', 'KeyN т': 'n' };
+
+function shortcutKey(e) {
+  const key = e.key.toLowerCase();
+  return RUSSIAN_KEYS[`${e.code} ${key}`] || key;
+}
+
+const typingIn = (node) => node.matches('input:not([type="checkbox"]), textarea, select');
+
+document.addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || e.isComposing || e.defaultPrevented) return;
+  if ($('app').hidden || $('keys').open) return;
+  if (typingIn(e.target)) {
+    if (e.key === 'Escape' && e.target === noteEl) noteEl.blur();
+    return;
+  }
+  const key = shortcutKey(e);
+  if (key === '/') q.select(); // focuses it too
+  else if (key === 'n') noteEl.focus();
+  else if (key === '?') $('keys').showModal();
+  else if (/^[1-9]$/.test(key)) $('bookmarks').querySelectorAll('a')[key - 1]?.click();
+  else return;
+  e.preventDefault(); // or the character lands in the field just focused
 });
 
 // ---------- tasks ----------

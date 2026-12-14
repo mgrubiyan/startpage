@@ -47,6 +47,8 @@ are visible to Google.
 - **Morning digest**: with the Telegram bot set, one message a day (08:00 Moscow time by
   default): the weather, today's events, the CBR rates and any service that is down.
 - **Single-user login**: password, server-side sessions, rate-limited.
+- **Keyboard shortcuts**: `/` for the search, `1`–`9` for the bookmarks, `n` for the note, `?`
+  lists them. On the Russian layout too. The page opens with the cursor in the search: `Esc` first.
 - **Demo mode**: a public read-only instance with no login, for showing the project.
 - **Chrome extension**: makes every new tab open the start page.
 
