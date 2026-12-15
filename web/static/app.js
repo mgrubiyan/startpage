@@ -262,6 +262,7 @@ function showLogin() {
   dropUndo();
   clearArt(); // the painting comes from a private route; the login screen stays plain
   forgetAll(); // nor does the next person at this browser get the last page
+  closeStream();
   $('app').hidden = true;
   $('login').hidden = false;
   $('login-password').focus();
@@ -1246,18 +1247,55 @@ function renderServices(items) {
   });
 }
 
+let servicesAsked = 0; // requests for the list so far; only the last one's answer counts
+
 async function loadServices() {
+  const asked = ++servicesAsked;
   try {
-    // Polled every 30s while the monitor checks about once a minute, so most
-    // answers are the same one: show() skips those.
-    show('services', await api('/api/services'), renderServices);
+    const items = await api('/api/services');
+    if (asked === servicesAsked) show('services', items, renderServices);
   } catch (e) {
-    if (ignorable(e)) return;
+    if (ignorable(e) || asked !== servicesAsked) return;
     undrawn('services'); // the message replaced the list: draw it again next time
     servicesShown = 0;
     foldServices();
     $('services').textContent = 'Статусы не загрузились: ' + e.message;
   }
+}
+
+// The server says when the monitor has finished a round or the list has changed.
+// Only a tab in view listens: over HTTP/1.1 a browser opens six connections to a
+// server at most, and a few forgotten start pages would use them all up.
+const STREAM_SILENCE_MS = 60 * 1000; // the server sends a ping every 25 s
+let stream = null;
+let streamHeard = 0;
+
+// A connection can die without a word, say while the laptop sleeps, and still
+// count as open. The pings tell.
+const streaming = () => stream?.readyState === EventSource.OPEN && Date.now() - streamHeard < STREAM_SILENCE_MS;
+
+function openStream() {
+  if (stream || document.hidden) return;
+  stream = new EventSource('/api/events');
+  const heard = () => { streamHeard = Date.now(); };
+  stream.addEventListener('ping', heard);
+  // On opening too: what happened before it was not announced here.
+  ['open', 'services'].forEach((name) => stream.addEventListener(name, () => { heard(); loadServices(); }));
+}
+
+function closeStream() {
+  stream?.close();
+  stream = null;
+}
+
+// Stands in for the stream while there is none, and opens a new one unless the
+// browser is reconnecting by itself. A list that failed to load is asked for again.
+function pollServices() {
+  if (document.hidden || (streaming() && drawn.services)) return;
+  loadServices();
+  if (streaming() || stream?.readyState === EventSource.CONNECTING) return;
+  closeStream();
+  openStream();
 }
 
 $('services-edit').addEventListener('click', (e) => {
@@ -1277,8 +1315,9 @@ $('add-service').addEventListener('submit', async (e) => {
     err.textContent = '';
     form.reset();
     loadServices();
-    // The server probes a new service right away; pick the result up shortly.
-    setTimeout(loadServices, 2000);
+    // The server probes a new service right away, and the stream tells when it
+    // is done. Without one, pick the result up shortly.
+    if (!streaming()) setTimeout(loadServices, 2000);
   } catch (ex) {
     if (!ignorable(ex)) err.textContent = ex.message;
   }
@@ -1730,11 +1769,14 @@ document.addEventListener('visibilitychange', () => {
   if ($('app').hidden) return;
   if (document.visibilityState === 'hidden') {
     saveNote({ keepalive: true });
+    closeStream();
   } else {
-    // Another tab may have changed both while this one was in the background.
+    // Another tab may have changed these while this one was in the background.
     loadNote();
     loadTasks();
     loadMarkets();
+    loadServices();
+    openStream();
   }
 });
 
@@ -1870,7 +1912,8 @@ async function boot() {
   every(loadRates, 60 * 60 * 1000);
   // Prices move by the minute, but a tab in the background needn't keep asking.
   every(() => { if (document.visibilityState === 'visible') loadMarkets(); }, 60 * 1000);
-  every(loadServices, 30 * 1000);
+  openStream();
+  every(pollServices, 30 * 1000);
   // The server keeps each feed 10 minutes; this also turns the page over at midnight.
   every(() => { if (document.visibilityState === 'visible') loadCalendar(); }, 5 * 60 * 1000);
 }

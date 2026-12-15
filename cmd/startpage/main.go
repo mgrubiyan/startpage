@@ -23,6 +23,7 @@ import (
 	"github.com/mgrubiyan/startpage/internal/digest"
 	"github.com/mgrubiyan/startpage/internal/fetch"
 	"github.com/mgrubiyan/startpage/internal/httpapi"
+	"github.com/mgrubiyan/startpage/internal/live"
 	"github.com/mgrubiyan/startpage/internal/markets"
 	"github.com/mgrubiyan/startpage/internal/monitor"
 	"github.com/mgrubiyan/startpage/internal/rates"
@@ -32,6 +33,10 @@ import (
 	"github.com/mgrubiyan/startpage/internal/weather"
 	"github.com/mgrubiyan/startpage/web"
 )
+
+// maxStreams bounds the open /api/events streams: on the demo anyone may open one.
+// A page that gets none polls instead.
+const maxStreams = 200
 
 func main() {
 	// "startpage healthcheck" probes a running instance; the distroless image has
@@ -90,7 +95,10 @@ func run() error {
 		alerts = bot
 		logger.Info("monitor alerts go to Telegram")
 	}
-	mon := monitor.New(db, logger, monitor.Config{Interval: cfg.MonitorInterval, Notifier: alerts})
+	changes := live.NewHub(maxStreams)
+	mon := monitor.New(db, logger, monitor.Config{
+		Interval: cfg.MonitorInterval, Notifier: alerts, OnRound: changes.Publish,
+	})
 	monitorCtx, stopMonitor := context.WithCancel(ctx)
 	monitorDone := make(chan struct{})
 	go func() {
@@ -212,25 +220,26 @@ func run() error {
 	}
 
 	handler := httpapi.New(httpapi.Deps{
-		Logger:            logger,
-		Static:            web.Static(),
-		Store:             db,
-		Ping:              db.Ping,
-		Weather:           weatherCache,
-		Rates:             ratesCache,
-		Suggest:           cache.New(time.Hour, suggestClient.Suggest, cache.WithLoadTimeout(3*time.Second)),
-		Art:               artwork,
-		Crypto:            cryptoBoard,
-		Stocks:            stocksBoard,
-		Catalog:           catalog,
-		Calendar:          calendars,
-		Auth:              authService,
-		LoginLimiter:      auth.NewLimiter(cfg.LoginRate, time.Minute),
-		SecureCookie:      cfg.SecureCookie,
-		TrustProxy:        cfg.TrustProxy,
-		OnServicesChanged: mon.Trigger,
-		Demo:              cfg.Demo,
-		SuggestLimiter:    suggestLimiter,
+		Logger:         logger,
+		Static:         web.Static(),
+		Store:          db,
+		Ping:           db.Ping,
+		Weather:        weatherCache,
+		Rates:          ratesCache,
+		Suggest:        cache.New(time.Hour, suggestClient.Suggest, cache.WithLoadTimeout(3*time.Second)),
+		Art:            artwork,
+		Crypto:         cryptoBoard,
+		Stocks:         stocksBoard,
+		Catalog:        catalog,
+		Calendar:       calendars,
+		Auth:           authService,
+		LoginLimiter:   auth.NewLimiter(cfg.LoginRate, time.Minute),
+		SecureCookie:   cfg.SecureCookie,
+		TrustProxy:     cfg.TrustProxy,
+		OnServiceAdded: mon.Trigger,
+		Changes:        changes,
+		Demo:           cfg.Demo,
+		SuggestLimiter: suggestLimiter,
 	})
 
 	srv := &http.Server{
@@ -241,6 +250,8 @@ func run() error {
 		WriteTimeout:      20 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
+	// Shutdown waits for open requests, and a stream never ends by itself.
+	srv.RegisterOnShutdown(changes.Close)
 
 	serveErr := make(chan error, 1)
 	go func() {
