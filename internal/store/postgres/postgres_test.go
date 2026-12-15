@@ -67,6 +67,34 @@ func newTestStore(t *testing.T) *Store {
 	return s
 }
 
+func TestTONBecomesGRAM(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	ctx := context.Background()
+	for _, tt := range []struct{ before, after []string }{
+		{[]string{"TON", "BTC"}, []string{"GRAM", "BTC"}},
+		{[]string{"TON", "GRAM", "BTC"}, []string{"GRAM", "BTC"}},
+		{[]string{"BTC"}, []string{"BTC"}},
+	} {
+		if _, err := s.UpdateSettings(ctx, store.SettingsPatch{Crypto: &tt.before}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.pool.Exec(ctx, "DELETE FROM schema_migrations WHERE version = 8"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Migrate(ctx); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.Settings(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got.Crypto, tt.after) {
+			t.Errorf("%v became %v, want %v", tt.before, got.Crypto, tt.after)
+		}
+	}
+}
+
 func TestMigrateIsIdempotent(t *testing.T) {
 	t.Parallel()
 	s := newTestStore(t)
@@ -127,7 +155,7 @@ func TestSettingsRoundTrip(t *testing.T) {
 	}
 	want := store.Settings{
 		SearchEngine: "g", City: "Санкт-Петербург",
-		Crypto: []string{"BTC", "ETH", "SOL", "TON"}, Shares: []string{"SBER", "GAZP", "LKOH", "YDEX"},
+		Crypto: []string{"BTC", "ETH", "SOL", "GRAM"}, Shares: []string{"SBER", "GAZP", "LKOH", "YDEX"},
 		Calendars: []string{},
 	}
 	if !reflect.DeepEqual(got, want) {

@@ -81,7 +81,7 @@ func (c Coin) pair() string { return c.Symbol + "USDT" }
 // coinNames names the better-known coins; any other is shown by its symbol,
 // since the exchanges' ticker APIs carry no names.
 var coinNames = map[string]string{
-	"BTC": "Bitcoin", "ETH": "Ethereum", "SOL": "Solana", "TON": "Toncoin",
+	"BTC": "Bitcoin", "ETH": "Ethereum", "SOL": "Solana", "GRAM": "Gram (бывший Toncoin)",
 	"BNB": "BNB", "XRP": "XRP", "DOGE": "Dogecoin", "ADA": "Cardano",
 	"TRX": "TRON", "LTC": "Litecoin", "DOT": "Polkadot", "AVAX": "Avalanche",
 	"LINK": "Chainlink", "XLM": "Stellar", "SUI": "Sui", "NOT": "Notcoin",

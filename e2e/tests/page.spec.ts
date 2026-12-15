@@ -96,7 +96,7 @@ test('coins are picked from the exchange list, and bookmarks open in a new tab',
   });
   // Its own starting point, so it can run again (--repeat-each) on its own data.
   await page.request.put('/api/settings', {
-    data: { crypto: ['BTC', 'ETH', 'SOL', 'TON'], shares: ['SBER', 'GAZP', 'LKOH', 'YDEX'] },
+    data: { crypto: ['BTC', 'ETH', 'SOL', 'GRAM'], shares: ['SBER', 'GAZP', 'LKOH', 'YDEX'] },
   });
   const title = `Вкладка ${Date.now()}`;
   await page.request.post('/api/bookmarks', { data: { title, url: 'https://example.com' } });
@@ -131,7 +131,7 @@ test('coins are picked from the exchange list, and bookmarks open in a new tab',
   // Chips show before their saves finish: wait for the server to have both.
   const stored = async () => (await page.request.get('/api/settings')).json();
   await expect.poll(async () => (await stored()).shares).toContain('VTBR');
-  await expect.poll(async () => (await stored()).crypto).toEqual(['ETH', 'SOL', 'TON', 'DOGE']);
+  await expect.poll(async () => (await stored()).crypto).toEqual(['ETH', 'SOL', 'GRAM', 'DOGE']);
 });
 
 // A calendar link is read access to the calendar: it goes to the server and

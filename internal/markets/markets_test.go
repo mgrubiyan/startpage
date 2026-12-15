@@ -25,6 +25,14 @@ func near(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
 
 var testCoins = []Coin{{"BTC", "Bitcoin"}, {"ETH", "Ethereum"}, {"TON", "Toncoin"}}
 
+// testBinance asks srv, at the time of the trades in the tests' answers.
+func testBinance(srv *httptest.Server, coins []Coin) *Binance {
+	b := NewBinance(srv.Client(), coins)
+	b.url = srv.URL
+	b.now = func() time.Time { return time.UnixMilli(1794253160000) }
+	return b
+}
+
 func TestBinance(t *testing.T) {
 	var gotSymbols, gotType, gotUA string
 	srv := serve(t, func(w http.ResponseWriter, r *http.Request) {
@@ -34,8 +42,7 @@ func TestBinance(t *testing.T) {
 			{"symbol":"ETHUSDT","openPrice":"2000.00","lastPrice":"2100.00","closeTime":1794253159007},
 			{"symbol":"BTCUSDT","openPrice":"80000.00000000","lastPrice":"76000.00000000","closeTime":1794253159001}]`))
 	})
-	b := NewBinance(srv.Client(), testCoins)
-	b.url = srv.URL
+	b := testBinance(srv, testCoins)
 
 	got, err := b.Board(context.Background())
 	if err != nil {
@@ -53,6 +60,27 @@ func TestBinance(t *testing.T) {
 	}
 	if eth.Symbol != "ETH" || !near(eth.ChangePct, 5) || !eth.At.Equal(time.UnixMilli(1794253159007)) {
 		t.Fatalf("eth = %+v", eth)
+	}
+}
+
+// A halted pair still has a ticker, with its last trade long ago: it is left
+// out, as if Binance didn't list it.
+func TestBinanceHaltedPair(t *testing.T) {
+	srv := serve(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`[
+			{"symbol":"BTCUSDT","openPrice":"100","lastPrice":"110","closeTime":1794253159001},
+			{"symbol":"ETHUSDT","openPrice":"100","lastPrice":"90","closeTime":1794249560000},
+			{"symbol":"TONUSDT","openPrice":"1.6","lastPrice":"1.6","closeTime":1794249559000}]`))
+	})
+	got, err := testBinance(srv, testCoins).Board(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Quotes) != 2 || got.Quotes[1].Symbol != "ETH" { // an hour quiet still counts
+		t.Fatalf("quotes = %+v", got.Quotes)
+	}
+	if len(got.Missing) != 1 || got.Missing[0] != "TON" {
+		t.Fatalf("missing = %v", got.Missing)
 	}
 }
 
@@ -74,8 +102,7 @@ func TestBinanceErrors(t *testing.T) {
 				w.WriteHeader(tt.code)
 				_, _ = w.Write([]byte(tt.body))
 			})
-			b := NewBinance(srv.Client(), testCoins)
-			b.url = srv.URL
+			b := testBinance(srv, testCoins)
 			if _, err := b.Board(context.Background()); err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("err = %v, want %q", err, tt.want)
 			}
@@ -103,8 +130,7 @@ func TestBinanceUnknownSymbol(t *testing.T) {
 			_, _ = w.Write([]byte(`{"code":-1121,"msg":"Invalid symbol."}`))
 		}
 	})
-	b := NewBinance(srv.Client(), Coins([]string{"BTC", "BTCC"}))
-	b.url = srv.URL
+	b := testBinance(srv, Coins([]string{"BTC", "BTCC"}))
 
 	got, err := b.Board(context.Background())
 	if err != nil {
@@ -130,8 +156,7 @@ func TestBinanceOneCoinFails(t *testing.T) {
 		}
 		w.WriteHeader(503)
 	})
-	b := NewBinance(srv.Client(), testCoins)
-	b.url = srv.URL
+	b := testBinance(srv, testCoins)
 	if _, err := b.Board(context.Background()); err == nil || !strings.Contains(err.Error(), "unexpected status 503") {
 		t.Fatalf("err = %v", err)
 	}

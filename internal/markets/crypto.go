@@ -20,11 +20,24 @@ type Binance struct {
 	http  *http.Client
 	url   string
 	coins []Coin
+	now   func() time.Time
 }
 
 // NewBinance returns a client for coins.
 func NewBinance(hc *http.Client, coins []Coin) *Binance {
-	return &Binance{http: hc, url: binanceTicker24h, coins: coins}
+	return &Binance{http: hc, url: binanceTicker24h, coins: coins, now: time.Now}
+}
+
+// binanceQuietAfter is how long a pair can go without a trade and still count
+// as trading. Binance keeps answering for a pair it has halted, with the last
+// price and the time of the last trade (TONUSDT from 2026-11-19, when the coin
+// became GRAM), so that time is what tells.
+const binanceQuietAfter = time.Hour
+
+// halted reports whether a pair whose 24h window ended at closeTime (ms) has
+// stopped trading. Zero means Binance didn't say.
+func halted(closeTime int64, now time.Time) bool {
+	return closeTime > 0 && now.Sub(time.UnixMilli(closeTime)) > binanceQuietAfter
 }
 
 type binanceTicker struct {
@@ -60,9 +73,10 @@ func (b *Binance) Board(ctx context.Context) (Board, error) {
 		bySymbol[t.Symbol] = t
 	}
 	board := Board{Source: "Binance"}
+	now := b.now()
 	for _, c := range b.coins {
 		t, ok := bySymbol[c.pair()]
-		if !ok {
+		if !ok || halted(t.CloseTime, now) {
 			continue
 		}
 		last, err := parsePrice("lastPrice", t.LastPrice)
