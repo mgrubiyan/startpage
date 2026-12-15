@@ -56,6 +56,10 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await page.locator('#markets-edit').click();
     await expect(page.locator('#settings')).toBeVisible();
     expect(await violations(page)).toEqual([]);
+
+    await page.locator('#settings-toggle').press('?');
+    await expect(page.locator('#keys')).toBeVisible();
+    expect(await violations(page)).toEqual([]);
   });
 }
 

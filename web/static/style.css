@@ -150,7 +150,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
   cursor: pointer;
 }
 .prefixes button .muted { margin-left: auto; font-size: 12px; }
-.prefixes kbd {
+.prefixes kbd, .keys kbd {
+  display: inline-block;
   min-width: 26px;
   padding: 1px 6px;
   border: 1px solid var(--border);
@@ -660,6 +661,25 @@ button, input, select, textarea { font: inherit; color: inherit; }
   .bookmarks .label { font-size: 12px; }
 }
 
+/* ---------- keyboard shortcuts ---------- */
+.keys {
+  width: min(380px, calc(100vw - 32px));
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+.keys::backdrop { background: rgba(0, 0, 0, .4); }
+.keys h2 { margin: 0 0 12px; font-size: 17px; font-weight: 600; }
+.keys dl { margin: 0; }
+.keys dl > div { display: flex; align-items: baseline; gap: 12px; padding: 5px 0; }
+.keys dt { flex: 0 0 76px; color: var(--muted); }
+.keys dd { margin: 0; }
+.keys p { margin: 12px 0; }
+.keys form { text-align: right; }
+
 /* ---------- undo toast ---------- */
 .toast {
   position: fixed;
@@ -761,7 +781,7 @@ body.has-art {
   .inline-form input, .settings input, .settings select, .login-card, .ghost:hover, .ghost[aria-pressed="true"],
   .corner[aria-expanded="true"],
   .tasks li, .task-form input, .note, .forecast li, .quotes li, .pick, .pick-search input,
-  .agenda-day, .settings textarea, .services-summary) {
+  .agenda-day, .settings textarea, .services-summary, .keys) {
   /* 12px reads the same as more and costs far less with dozens of tiles on a phone. */
   -webkit-backdrop-filter: blur(12px) saturate(150%);
   backdrop-filter: blur(12px) saturate(150%);

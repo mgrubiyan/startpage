@@ -169,6 +169,19 @@
       <span id="svc-error" class="error"></span>
     </form>
 
+    <dialog id="keys" class="keys" aria-labelledby="keys-h" closedby="any">
+      <h2 id="keys-h">Горячие клавиши</h2>
+      <dl>
+        <div><dt><kbd>/</kbd></dt><dd>поиск</dd></div>
+        <div><dt><kbd>1</kbd>–<kbd>9</kbd></dt><dd>открыть закладку по порядку</dd></div>
+        <div><dt><kbd>n</kbd></dt><dd>заметка</dd></div>
+        <div><dt><kbd>?</kbd></dt><dd>этот список</dd></div>
+        <div><dt><kbd>Esc</kbd></dt><dd>выйти из поиска или заметки</dd></div>
+      </dl>
+      <p class="muted">Работают, пока курсор не стоит в поле ввода.</p>
+      <form method="dialog"><button class="ghost">Закрыть</button></form>
+    </dialog>
+
     <!-- Always in the page, so a screen reader hears each new message. -->
     <div id="toast" class="toast" role="status" aria-live="polite">
       <span id="toast-text"></span>
