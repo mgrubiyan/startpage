@@ -204,8 +204,9 @@ type api struct {
 	secureCookie bool
 	trustProxy   bool
 	now          func() time.Time
-	// onServicesChanged lets the monitor check a new service right away instead of waiting a tick.
-	onServicesChanged func()
+	// onServiceAdded lets the monitor check a new service right away instead of waiting a tick.
+	onServiceAdded func()
+	changes        ChangeFeed
 
 	demo           bool
 	suggestLimiter RateLimiter // nil means unlimited
@@ -422,7 +423,10 @@ func (a *api) createService(w http.ResponseWriter, r *http.Request) {
 		a.internalError(w, r, err)
 		return
 	}
-	a.servicesChanged()
+	a.changes.Publish()
+	if a.onServiceAdded != nil {
+		a.onServiceAdded()
+	}
 	writeJSON(w, http.StatusCreated, serviceDTO{ID: svc.ID, Name: svc.Name, URL: svc.URL})
 }
 
@@ -434,13 +438,11 @@ func (a *api) deleteService(w http.ResponseWriter, r *http.Request) {
 	}
 	// No monitor trigger: the next round simply won't find the service, while
 	// an early round would re-probe every remaining service for nothing.
-	a.deleted(w, r, a.store.DeleteService(r.Context(), id))
-}
-
-func (a *api) servicesChanged() {
-	if a.onServicesChanged != nil {
-		a.onServicesChanged()
+	err := a.store.DeleteService(r.Context(), id)
+	if err == nil {
+		a.changes.Publish()
 	}
+	a.deleted(w, r, err)
 }
 
 func (a *api) deleted(w http.ResponseWriter, r *http.Request, err error) {

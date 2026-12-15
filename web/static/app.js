@@ -131,13 +131,30 @@ function closeToast() {
   undoHolds.clear();
 }
 
-function settleUndo(keepalive = false) {
+// takeUndo ends the wait, whatever comes of it, and returns what was waiting.
+function takeUndo() {
   const u = undoing;
-  if (!u) return;
+  if (!u) return null;
   undoing = null;
   clearTimeout(u.timer);
   closeToast();
-  u.commit(keepalive);
+  return u;
+}
+
+const committing = new Set(); // deletes on their way to the server
+
+function settleUndo(keepalive = false) {
+  const sent = takeUndo()?.commit(keepalive);
+  if (!sent) return; // nothing waited, or it needed no request
+  committing.add(sent);
+  sent.finally(() => committing.delete(sent));
+}
+
+// Without a session nothing can be deleted any more. The items are back on
+// their lists after the next login.
+function dropUndo() {
+  takeUndo();
+  Object.values(removing).forEach((ids) => ids.clear());
 }
 
 function offerUndo(text, commit, undo) {
@@ -148,14 +165,7 @@ function offerUndo(text, commit, undo) {
   armUndo(undoing);
 }
 
-function takeBack() {
-  const u = undoing;
-  if (!u) return;
-  undoing = null;
-  clearTimeout(u.timer);
-  closeToast();
-  u.undo()?.focus();
-}
+const takeBack = () => takeUndo()?.undo()?.focus();
 
 function holdUndo(why, on) {
   if (on) undoHolds.add(why); else undoHolds.delete(why);
@@ -249,8 +259,10 @@ const stopTimers = () => { timers.forEach(clearInterval); timers = []; };
 function showLogin() {
   session++;
   stopTimers();
+  dropUndo();
   clearArt(); // the painting comes from a private route; the login screen stays plain
   forgetAll(); // nor does the next person at this browser get the last page
+  closeStream();
   $('app').hidden = true;
   $('login').hidden = false;
   $('keys').close(); // an open dialog would keep the login out of reach
@@ -282,9 +294,19 @@ $('login-form').addEventListener('submit', async (e) => {
   }
 });
 
-$('logout').addEventListener('click', async () => {
+// Deletes need the session, so the logout lets them through first, but a
+// stalled one mustn't keep the page open.
+const LOGOUT_WAIT_MS = 3000;
+
+async function logOut() {
   const status = $('set-status');
   status.textContent = '';
+  const asked = session;
+  settleUndo();
+  if (committing.size) {
+    await Promise.race([Promise.all(committing), new Promise((resolve) => { setTimeout(resolve, LOGOUT_WAIT_MS); })]);
+    if (session !== asked) return; // ended meanwhile: a new one isn't ours to end
+  }
   try {
     await api('/api/logout', { method: 'POST', body: {} });
   } catch (e) {
@@ -298,6 +320,23 @@ $('logout').addEventListener('click', async () => {
     }
   }
   showLogin();
+}
+
+$('logout').addEventListener('click', async (e) => {
+  const button = e.currentTarget;
+  button.disabled = true;
+  await logOut();
+  button.disabled = false;
+});
+
+// The other tabs share the cookie and the kept copy. showLogin() removes the
+// copy, which they hear about, and they close too instead of writing it anew.
+// If it is there again, either this tab has just written it or someone has
+// logged in since; the server knows which, and its 401 closes the page.
+addEventListener('storage', (e) => {
+  if (e.key !== LAST + 'settings' || e.newValue !== null || $('app').hidden) return;
+  if (recall('settings')) api('/api/settings').catch(() => {});
+  else showLogin();
 });
 
 // ---------- clock ----------
@@ -1209,18 +1248,55 @@ function renderServices(items) {
   });
 }
 
+let servicesAsked = 0; // requests for the list so far; only the last one's answer counts
+
 async function loadServices() {
+  const asked = ++servicesAsked;
   try {
-    // Polled every 30s while the monitor checks about once a minute, so most
-    // answers are the same one: show() skips those.
-    show('services', await api('/api/services'), renderServices);
+    const items = await api('/api/services');
+    if (asked === servicesAsked) show('services', items, renderServices);
   } catch (e) {
-    if (ignorable(e)) return;
+    if (ignorable(e) || asked !== servicesAsked) return;
     undrawn('services'); // the message replaced the list: draw it again next time
     servicesShown = 0;
     foldServices();
     $('services').textContent = 'Статусы не загрузились: ' + e.message;
   }
+}
+
+// The server says when the monitor has finished a round or the list has changed.
+// Only a tab in view listens: over HTTP/1.1 a browser opens six connections to a
+// server at most, and a few forgotten start pages would use them all up.
+const STREAM_SILENCE_MS = 60 * 1000; // the server sends a ping every 25 s
+let stream = null;
+let streamHeard = 0;
+
+// A connection can die without a word, say while the laptop sleeps, and still
+// count as open. The pings tell.
+const streaming = () => stream?.readyState === EventSource.OPEN && Date.now() - streamHeard < STREAM_SILENCE_MS;
+
+function openStream() {
+  if (stream || document.hidden) return;
+  stream = new EventSource('/api/events');
+  const heard = () => { streamHeard = Date.now(); };
+  stream.addEventListener('ping', heard);
+  // On opening too: what happened before it was not announced here.
+  ['open', 'services'].forEach((name) => stream.addEventListener(name, () => { heard(); loadServices(); }));
+}
+
+function closeStream() {
+  stream?.close();
+  stream = null;
+}
+
+// Stands in for the stream while there is none, and opens a new one unless the
+// browser is reconnecting by itself. A list that failed to load is asked for again.
+function pollServices() {
+  if (document.hidden || (streaming() && drawn.services)) return;
+  loadServices();
+  if (streaming() || stream?.readyState === EventSource.CONNECTING) return;
+  closeStream();
+  openStream();
 }
 
 $('services-edit').addEventListener('click', (e) => {
@@ -1240,8 +1316,9 @@ $('add-service').addEventListener('submit', async (e) => {
     err.textContent = '';
     form.reset();
     loadServices();
-    // The server probes a new service right away; pick the result up shortly.
-    setTimeout(loadServices, 2000);
+    // The server probes a new service right away, and the stream tells when it
+    // is done. Without one, pick the result up shortly.
+    if (!streaming()) setTimeout(loadServices, 2000);
   } catch (ex) {
     if (!ignorable(ex)) err.textContent = ex.message;
   }
@@ -1738,11 +1815,14 @@ document.addEventListener('visibilitychange', () => {
   if ($('app').hidden) return;
   if (document.visibilityState === 'hidden') {
     saveNote({ keepalive: true });
+    closeStream();
   } else {
-    // Another tab may have changed both while this one was in the background.
+    // Another tab may have changed these while this one was in the background.
     loadNote();
     loadTasks();
     loadMarkets();
+    loadServices();
+    openStream();
   }
 });
 
@@ -1878,7 +1958,8 @@ async function boot() {
   every(loadRates, 60 * 60 * 1000);
   // Prices move by the minute, but a tab in the background needn't keep asking.
   every(() => { if (document.visibilityState === 'visible') loadMarkets(); }, 60 * 1000);
-  every(loadServices, 30 * 1000);
+  openStream();
+  every(pollServices, 30 * 1000);
   // The server keeps each feed 10 minutes; this also turns the page over at midnight.
   every(() => { if (document.visibilityState === 'visible') loadCalendar(); }, 5 * 60 * 1000);
 }

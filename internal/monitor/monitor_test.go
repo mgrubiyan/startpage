@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -226,5 +227,22 @@ func TestShutdownDropsInterruptedRound(t *testing.T) {
 	}
 	if n := len(fs.Rounds()); n != 0 {
 		t.Fatalf("interrupted round recorded as %d rounds: shutdown would look like an outage", n)
+	}
+}
+
+// A page that hears of a round asks for the statuses at once, so the round
+// must be in the store by then.
+func TestOnRoundFollowsTheRecord(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer srv.Close()
+	st := newFakeStore(store.Service{ID: 1, URL: srv.URL})
+	var recorded []int
+	m := New(st, quietLogger(), Config{
+		OnRound: func() { recorded = append(recorded, len(st.Rounds())) },
+	})
+	m.round(context.Background())
+	m.round(context.Background())
+	if !slices.Equal(recorded, []int{1, 2}) {
+		t.Fatalf("rounds in the store at each announcement = %v, want [1 2]", recorded)
 	}
 }

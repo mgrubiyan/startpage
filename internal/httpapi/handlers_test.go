@@ -17,6 +17,7 @@ import (
 
 	"github.com/mgrubiyan/startpage/internal/auth"
 	"github.com/mgrubiyan/startpage/internal/cache"
+	"github.com/mgrubiyan/startpage/internal/live"
 	"github.com/mgrubiyan/startpage/internal/rates"
 	"github.com/mgrubiyan/startpage/internal/store"
 	"github.com/mgrubiyan/startpage/internal/weather"
@@ -346,19 +347,23 @@ func newTestEnv(t *testing.T, opts ...func(*Deps)) *testEnv {
 		suggest: &fakeSource[[]string]{value: []string{}},
 		art:     &fakeArt{artwork: testArtwork},
 	}
+	// Closed, so GET /api/events answers and ends, as the walks of the route table need.
+	changes := live.NewHub(1)
+	changes.Close()
 	d := Deps{
-		Logger:            slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Static:            fstest.MapFS{"index.html": {Data: []byte("<!doctype html><title>t</title>")}},
-		Store:             env.store,
-		Weather:           env.weather,
-		Rates:             env.rates,
-		Suggest:           env.suggest,
-		Art:               env.art,
-		Auth:              env.auth,
-		LoginLimiter:      auth.NewLimiter(5, time.Minute),
-		Ping:              func(context.Context) error { return env.pingErr },
-		Now:               func() time.Time { return testNow },
-		OnServicesChanged: func() { env.servicesChange++ },
+		Changes:        changes,
+		Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Static:         fstest.MapFS{"index.html": {Data: []byte("<!doctype html><title>t</title>")}},
+		Store:          env.store,
+		Weather:        env.weather,
+		Rates:          env.rates,
+		Suggest:        env.suggest,
+		Art:            env.art,
+		Auth:           env.auth,
+		LoginLimiter:   auth.NewLimiter(5, time.Minute),
+		Ping:           func(context.Context) error { return env.pingErr },
+		Now:            func() time.Time { return testNow },
+		OnServiceAdded: func() { env.servicesChange++ },
 	}
 	for _, opt := range opts {
 		opt(&d)

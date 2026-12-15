@@ -26,6 +26,7 @@ Server layout and setup: `deploy/README.md`.
 - `internal/store`: domain types and errors. Store interfaces live in the packages that use them;
   `store/postgres` implements them and embeds `migrations/`.
 - One package per upstream: `weather`, `rates`, `markets`, `calendar`, `suggest`, `art`, `telegram`.
+- `internal/live`: the hub behind `GET /api/events`.
 - `web/static`: `index.html`, `style.css`, `app.js`. No framework, no build step.
 - `extension`: the new-tab extension. `e2e`: browser tests.
 
@@ -38,9 +39,12 @@ Server layout and setup: `deploy/README.md`.
 - Markets (crypto and MOEX) stay off in demo mode: MOEX's terms don't allow showing its data
   publicly without a contract.
 - Schema changes are a new numbered file in `migrations/`; never edit one that has shipped.
-- Private data that `app.js` keeps in `localStorage` must be wiped by `showLogin()`.
+- Private data that `app.js` keeps in `localStorage` must be wiped by `showLogin()`. Removing
+  the kept settings there is also what tells the other tabs to close.
 - Scope CSS colour classes to their widget; bare names like `.up` and `.down` collide.
 - A new endpoint, setting or feature is also described in README.md.
+- `/api/events` carries signals, never data: the page refetches through the normal endpoints. A
+  handler that streams must set its own write deadlines and end on shutdown.
 
 ## Tests
 
