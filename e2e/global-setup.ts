@@ -19,7 +19,7 @@ export default async function globalSetup() {
   await api.put('/api/settings', {
     data: {
       searchEngine: settings.searchEngine, city: settings.city, calendars: [],
-      crypto: ['BTC', 'ETH', 'SOL', 'TON'], shares: ['SBER', 'GAZP', 'LKOH', 'YDEX'],
+      crypto: ['BTC', 'ETH', 'SOL', 'GRAM'], shares: ['SBER', 'GAZP', 'LKOH', 'YDEX'],
     },
   });
 

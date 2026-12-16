@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/mgrubiyan/startpage/internal/fetch"
 )
@@ -27,17 +28,18 @@ const binanceTicker24h = "https://data-api.binance.vision/api/v3/ticker/24hr"
 const catalogBodyLimit = 4 << 20
 
 // BinanceCoins lists the coins that trade against USDT on Binance, most
-// traded first, for picking the crypto board. Pairs with no trades in a day
-// (delisted ones linger in the ticker) are left out.
+// traded first, for picking the crypto board. Pairs that no longer trade
+// (delisted and halted ones linger in the ticker) are left out.
 func BinanceCoins(ctx context.Context, hc *http.Client) ([]Listing, error) {
-	return binanceCoins(ctx, hc, binanceTicker24h+"?type=MINI")
+	return binanceCoins(ctx, hc, binanceTicker24h+"?type=MINI", time.Now())
 }
 
-func binanceCoins(ctx context.Context, hc *http.Client, rawURL string) ([]Listing, error) {
+func binanceCoins(ctx context.Context, hc *http.Client, rawURL string, now time.Time) ([]Listing, error) {
 	var tickers []struct {
 		Symbol      string `json:"symbol"`
 		QuoteVolume string `json:"quoteVolume"`
 		Count       int64  `json:"count"`
+		CloseTime   int64  `json:"closeTime"`
 	}
 	if err := fetch.JSONLimit(ctx, hc, rawURL, &tickers, catalogBodyLimit); err != nil {
 		return nil, fmt.Errorf("binance catalog: %w", err)
@@ -49,7 +51,7 @@ func binanceCoins(ctx context.Context, hc *http.Client, rawURL string) ([]Listin
 	coins := make([]ranked, 0, len(tickers)/4)
 	for _, t := range tickers {
 		base, ok := strings.CutSuffix(t.Symbol, "USDT")
-		if !ok || base == "" || t.Count == 0 {
+		if !ok || base == "" || t.Count == 0 || halted(t.CloseTime, now) {
 			continue
 		}
 		v, _ := strconv.ParseFloat(t.QuoteVolume, 64)

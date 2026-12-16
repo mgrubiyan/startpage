@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func symbols(ls []Listing) []string {
@@ -28,13 +29,15 @@ func TestBinanceCoins(t *testing.T) {
 			{"symbol":"BTCUSDT","quoteVolume":"1600","count":20},
 			{"symbol":"BCCUSDT","quoteVolume":"0","count":0},
 			{"symbol":"ETHBTC","quoteVolume":"9999","count":5},
-			{"symbol":"NEWUSDT","quoteVolume":"3","count":2}]`))
+			{"symbol":"TONUSDT","quoteVolume":"6000","count":4001,"closeTime":1794253159000},
+			{"symbol":"NEWUSDT","quoteVolume":"3","count":2,"closeTime":1797357162655}]`))
 	})
-	got, err := binanceCoins(context.Background(), srv.Client(), srv.URL+"/?type=MINI")
+	now := time.UnixMilli(1797357170000)
+	got, err := binanceCoins(context.Background(), srv.Client(), srv.URL+"/?type=MINI", now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Most traded first; dead pairs and non-USDT ones left out; unknown names are the symbol.
+	// Most traded first; dead, halted and non-USDT pairs left out; unknown names are the symbol.
 	want := []string{"BTC:Bitcoin", "ETH:Ethereum", "NEW:NEW"}
 	if !reflect.DeepEqual(symbols(got), want) {
 		t.Fatalf("got %q, want %q", symbols(got), want)

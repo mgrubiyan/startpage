@@ -499,11 +499,12 @@ function marketBoard(title, b) {
     ul.append(li);
   });
   box.append(head, ul);
-  // Named by the exchange: with Binance down, Bybit stands in and lacks TON,
-  // which is no typo. Either way the fix is in the settings.
+  // Named by the exchange: with Binance down, Bybit stands in and may lack a
+  // coin, which is no typo; a halted pair is left out too. Either way the fix
+  // is in the settings.
   if (b.missing && b.missing.length) {
     const miss = el('p', 'missing', `${b.source} не котирует: ${b.missing.join(', ')}`);
-    miss.title = 'Опечатка в тикере или бумага не торгуется на этой бирже. Список — в настройках.';
+    miss.title = 'Опечатка в тикере, бумагу переименовали, или она не торгуется на этой бирже. Список — в настройках.';
     box.append(miss);
   }
   return box;

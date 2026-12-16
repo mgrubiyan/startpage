@@ -24,13 +24,14 @@ are visible to Google.
   sunset and day length (Open-Meteo), and the CBR daily feed, cached server-side.
   Forecast days and sun times are in the city's own time zone, not the server's
   or the browser's.
-- **Markets**: up to 8 coins of your choice (BTC, ETH, SOL and TON by default) from
-  Binance, falling back to Bybit, and the IMOEX index with up to 8 Moscow Exchange
+- **Markets**: up to 8 coins of your choice (BTC, ETH, SOL and GRAM, the former Toncoin, by
+  default) from Binance, falling back to Bybit, and the IMOEX index with up to 8 Moscow Exchange
   shares (15 minutes delayed, as its free data is). The lists are picked right in
   the panel: «Изменить» searches what Binance and the exchange's main board list,
   by ticker or name, most traded first (the lists are cached for 12 hours);
   a ticker an exchange doesn't know is named under its board instead of emptying
-  it. Each exchange is cached on its own, so one being down still shows the other. Off on the public demo: MOEX requires a contract to display its
+  it. Each exchange is cached on its own, so one being down still shows the other; a pair
+  Binance has halted is left out rather than shown at its last price. Off on the public demo: MOEX requires a contract to display its
   data to the public, and Binance has no policy that clearly allows it, while a
   personal instance behind a login is plain personal use.
 - **Calendar**: the coming week from up to 4 published calendars: an iPhone calendar
