@@ -31,13 +31,16 @@ func NewBinance(hc *http.Client, coins []Coin) *Binance {
 // binanceQuietAfter is how long a pair can go without a trade and still count
 // as trading. Binance keeps answering for a pair it has halted, with the last
 // price and the time of the last trade (TONUSDT from 2026-11-19, when the coin
-// became GRAM), so that time is what tells.
-const binanceQuietAfter = time.Hour
+// became GRAM), so that time is what tells. In December 2026 every USDT pair
+// that traded had a trade within the hour, and every halted one had none for
+// over a week: a day leaves room for a quiet pair and a clock that is off.
+const binanceQuietAfter = 24 * time.Hour
 
 // halted reports whether a pair whose 24h window ended at closeTime (ms) has
 // stopped trading. Zero means Binance didn't say.
 func halted(closeTime int64, now time.Time) bool {
-	return closeTime > 0 && now.Sub(time.UnixMilli(closeTime)) > binanceQuietAfter
+	at := unixMilli(closeTime)
+	return !at.IsZero() && now.Sub(at) > binanceQuietAfter
 }
 
 type binanceTicker struct {

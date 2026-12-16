@@ -69,14 +69,14 @@ func TestBinanceHaltedPair(t *testing.T) {
 	srv := serve(t, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`[
 			{"symbol":"BTCUSDT","openPrice":"100","lastPrice":"110","closeTime":1794253159001},
-			{"symbol":"ETHUSDT","openPrice":"100","lastPrice":"90","closeTime":1794249560000},
-			{"symbol":"TONUSDT","openPrice":"1.6","lastPrice":"1.6","closeTime":1794249559000}]`))
+			{"symbol":"ETHUSDT","openPrice":"100","lastPrice":"90","closeTime":1794166760000},
+			{"symbol":"TONUSDT","openPrice":"1.6","lastPrice":"1.6","closeTime":1794166759000}]`))
 	})
 	got, err := testBinance(srv, testCoins).Board(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Quotes) != 2 || got.Quotes[1].Symbol != "ETH" { // an hour quiet still counts
+	if len(got.Quotes) != 2 || got.Quotes[1].Symbol != "ETH" { // a day quiet still counts
 		t.Fatalf("quotes = %+v", got.Quotes)
 	}
 	if len(got.Missing) != 1 || got.Missing[0] != "TON" {
